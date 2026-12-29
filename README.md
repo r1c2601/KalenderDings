@@ -1,17 +1,18 @@
-# KalenderDings v0.4.0
+# KalenderDings v0.5.0
 
-Desktop-Kalendergenerator für **A4 bis A0** (Hoch- und Querformat, ein-/zweiseitig, Spiralbindung, Beschnittzugabe) – direkt als Windows-EXE über GitHub Actions baubar.
+Desktop-Kalendergenerator für **A4 bis A0** im ultrachicken Darkmode – mit **Ebenen- & Collage-Studio**, zentralen **⚙-Einstellungen** (inkl. Firefox-Stil KI-Konfigurator), 3-Spalten-Termineditor, druckfertigem PDF-Export und 40°-Schulferien-Matrix.
 
-## Features
-- **Desktop-GUI beim Doppelklick:** Modernes dunkles Layout mit Konfiguration links, Live-Vorschau in der Mitte und KI-Bildassistent rechts.
-- **Druckfertiges PDF-Layout:** Echtes Monats-Grid (Mo–So + KW), Wochenend- & Feiertags-Hervorhebung, Bildbereich mit Spiral-Sicherheitszone, Beschnittzugabe & Schnittmarken, Notizbereich und eigene Termine.
-- **40°-Schulferien-Matrix (Rückseite):** Alle 16 Bundesländer vertikal, 12 Monate horizontal mit um 40° geneigten Spaltenköpfen, farbcodierten Ferienblöcken und Legende.
-- **Eigene Termine (3-Spalten-Editor):** `Name` (optional), `Ereignis` (Pflicht), `Datum` (Tag, Monat, optional jährlich wiederkehrend) – dauerhaft gespeichert in `%LOCALAPPDATA%\KalenderDings`.
-- **Vorlagen-Manager:** Komplette Kalender-Konfigurationen speichern, laden und für Folgejahre wiederverwenden.
-- **Collage-Generator (2–6 Fotos):** 6 Layouts (2×2, 1 Groß + 2 Klein, 3er-Streifen, 2×3, Polaroid-Look), frei wählbare Reihenfolge, Rahmen/Abstand, Zuschnitt-Fokus (Mitte/Oben/Unten) und optionaler KI-Hintergrund.
-- **KI-Bildgenerierung (Frei + BYOK):** Pollinations.ai (kostenlos ohne Key), OpenAI, fal.ai/Flux, lokales ComfyUI sowie Laden eigener Fotos pro Monat.
+## Neu in v0.5.0
+- **Ultrachic Darkmode:** Tiefes Midnight-Obsidian mit Türkis- und Koralle-Akzenten sowie 3×4-Monats-Pills.
+- **Zentrales Zahnrad (`⚙`) in Hauptfenster & Studio (5 Rubriken):**
+  1. **Allgemein & Pfade** (Standardwerte & Datenordner)
+  2. **KI-Anbieter (Firefox-Stil):** Pollinations (frei), **Google Gemini / Imagen**, OpenAI, fal.ai, **Hugging Face**, lokales ComfyUI + **`+ Hinzufügen`** (OpenAI-kompatible API, URL-Vorlage, Browser-Brücke).
+  3. **Druck & PDF** (installierte Windows-Drucker, Beschnitt, Schnittmarken, 40°-Matrix).
+  4. **Collage & Freistellen:** Nativ eingebauter **Offline-Zauberstab** (schlanke EXE), optional **remove.bg API** oder optionales lokales **`rembg`**.
+  5. **Kurzanleitung** direkt in der App.
+- **Collage & Ebenen-Studio:** Ebenen (Sichtbar, Deckkraft, Mischmodi, Position, Größe, Drehung, Text- & Polaroid-Ebenen), interaktives **Zuschneiden**, **Zauberstab-Freistellen**, **Pipette (Colorpicker)** direkt auf der Vorschau und **Offline-Texturen** (Aquarellpapier, Leinen, Holz, Schiefer, Beton, Soft-Bokeh).
 
 ## Build als Windows-EXE
 1. Inhalt des Ordners `KalenderDings/` auf GitHub hochladen.
-2. Unter **Actions → Build KalenderDings EXE → Run workflow** starten.
+2. Unter **Actions → Build KalenderDings EXE → Run workflow** starten (optional Haken `include_local_rembg` setzen, Standard `false` für schlanke EXE).
 3. Das Artefakt `KalenderDings-Windows-EXE` herunterladen und `KalenderDings.exe` per Doppelklick starten.

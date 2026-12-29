@@ -3,21 +3,20 @@ from __future__ import annotations
 import os
 import threading
 import tkinter as tk
+import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
+from typing import Any
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageGrab, ImageTk
 
 from kalenderdings import __version__
 from kalenderdings.core.ai_providers import (
     ASPECT_DIMENSIONS,
     STYLE_PRESETS,
-    ComfyUIProvider,
-    FalFluxProvider,
     ImageRequest,
-    OpenAIDalleProvider,
-    PollinationsProvider,
     build_calendar_prompt,
+    create_provider_from_config,
 )
 from kalenderdings.core.calendar_engine import CalendarEngine
 from kalenderdings.core.holiday_provider import BUNDESLAENDER
@@ -37,14 +36,31 @@ from kalenderdings.core.vacation_provider import VacationProvider
 from kalenderdings.gui.collage_dialog import CollageDialog
 from kalenderdings.gui.event_editor import EventEditorDialog
 from kalenderdings.gui.settings_dialog import SettingsDialog
+from kalenderdings.gui.theme import PALETTE, apply_ultrachic_theme
+
+MONTH_PILLS = (
+    "01 JAN",
+    "02 FEB",
+    "03 MÄR",
+    "04 APR",
+    "05 MAI",
+    "06 JUN",
+    "07 JUL",
+    "08 AUG",
+    "09 SEP",
+    "10 OKT",
+    "11 NOV",
+    "12 DEZ",
+)
 
 
 class KalenderDingsApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title(f"KalenderDings v{__version__} – Kalendergenerator (A4–A0)")
-        self.geometry("1280x820")
-        self.minsize(1060, 700)
+        self.geometry("1320x840")
+        self.minsize(1100, 720)
+        apply_ultrachic_theme(self)
 
         self.app_data_dir = seed_initial_data()
         self.template_manager = TemplateManager(self.app_data_dir)
@@ -57,87 +73,61 @@ class KalenderDingsApp(tk.Tk):
         self.current_events_name: str | None = None
         self.month_images: dict[int, Path] = {}
         self._preview_photo: ImageTk.PhotoImage | None = None
+        self._provider_map: dict[str, dict[str, Any]] = {}
+        self._month_buttons: dict[int, ttk.Button] = {}
 
-        self._setup_style()
         self._init_vars()
         self._build_ui()
+        self._reload_providers()
         self._load_initial_defaults()
+        self._update_month_pills()
         self._refresh_preview()
 
-    def _setup_style(self) -> None:
-        style = ttk.Style(self)
-        if "clam" in style.theme_names():
-            style.theme_use("clam")
-        self.configure(bg="#1c232d")
-        style.configure("TFrame", background="#1c232d")
-        style.configure("Card.TFrame", background="#242e3b")
-        style.configure("TLabel", background="#1c232d", foreground="#e6edf3", font=("Segoe UI", 9))
-        style.configure(
-            "Card.TLabel", background="#242e3b", foreground="#e6edf3", font=("Segoe UI", 9)
-        )
-        style.configure(
-            "Header.TLabel",
-            background="#1c232d",
-            foreground="#f0f6fc",
-            font=("Segoe UI", 11, "bold"),
-        )
-        style.configure(
-            "TLabelframe",
-            background="#242e3b",
-            foreground="#9fb3c8",
-            borderwidth=1,
-        )
-        style.configure(
-            "TLabelframe.Label",
-            background="#242e3b",
-            foreground="#7cc4fa",
-            font=("Segoe UI", 9, "bold"),
-        )
-        style.configure("TCheckbutton", background="#242e3b", foreground="#e6edf3")
-        style.configure(
-            "Accent.TButton",
-            background="#1f6feb",
-            foreground="#ffffff",
-            font=("Segoe UI", 10, "bold"),
-            padding=(12, 7),
-        )
-        style.map("Accent.TButton", background=[("active", "#388bfd")])
-
     def _init_vars(self) -> None:
+        settings = self.settings_store.load()
+        gen = settings.get("general", {})
+        pr = settings.get("print", {})
+
         self.var_template_name = tk.StringVar(value="")
         self.var_year = tk.IntVar(value=2027)
         self.var_month = tk.IntVar(value=1)
-        self.var_format = tk.StringVar(value=PaperFormat.A3.value)
-        self.var_orientation = tk.StringVar(value=Orientation.PORTRAIT.value)
+        self.var_format = tk.StringVar(value=str(gen.get("default_format", PaperFormat.A3.value)))
+        self.var_orientation = tk.StringVar(
+            value=str(gen.get("default_orientation", Orientation.PORTRAIT.value))
+        )
         self.var_cal_type = tk.StringVar(value=CalendarType.SPIRAL_SINGLE.value)
-        self.var_bleed = tk.DoubleVar(value=3.0)
-        self.var_theme = tk.StringVar(value="classic_light")
-        self.var_state = tk.StringVar(value="SN")
+        self.var_bleed = tk.DoubleVar(value=float(pr.get("default_bleed_mm", 3.0)))
+        self.var_theme = tk.StringVar(value=str(gen.get("default_pdf_theme", "classic_light")))
+        self.var_state = tk.StringVar(value=str(gen.get("default_state", "SN")))
         self.var_show_holidays = tk.BooleanVar(value=True)
         self.var_show_vacations = tk.BooleanVar(value=True)
-        self.var_matrix_back = tk.BooleanVar(value=True)
-        self.var_provider = tk.StringVar(value="pollinations")
+        self.var_matrix_back = tk.BooleanVar(value=bool(pr.get("vacation_matrix_back_cover", True)))
+        self.var_provider_display = tk.StringVar(value="")
         self.var_style = tk.StringVar(value="fotorealistisch")
-        self.var_status = tk.StringVar(value="Bereit – Vorlage wählen oder direkt loslegen.")
+        self.var_status = tk.StringVar(value="● Bereit – Vorlage wählen oder direkt loslegen.")
 
     def _build_ui(self) -> None:
-        footer = ttk.Frame(self, padding=(12, 8))
+        # Footer
+        footer = ttk.Frame(self, padding=(14, 10))
         footer.pack(side=tk.BOTTOM, fill=tk.X)
-        ttk.Label(footer, textvariable=self.var_status).pack(side=tk.LEFT)
+        ttk.Label(footer, textvariable=self.var_status, foreground=PALETTE["teal_bright"]).pack(
+            side=tk.LEFT
+        )
         ttk.Button(
             footer,
-            text="PDF exportieren (Druckfertig)…",
+            text="⬇  PDF exportieren (Druckfertig)…",
             style="Accent.TButton",
             command=self._export_pdf,
         ).pack(side=tk.RIGHT)
 
-        topbar = ttk.Frame(self, padding=(12, 8))
+        # Topbar
+        topbar = ttk.Frame(self, padding=(14, 10))
         topbar.pack(side=tk.TOP, fill=tk.X)
-        ttk.Label(topbar, text="KalenderDings", style="Header.TLabel").pack(
-            side=tk.LEFT, padx=(0, 16)
+        ttk.Label(topbar, text=f"KalenderDings  v{__version__}", style="Header.TLabel").pack(
+            side=tk.LEFT, padx=(0, 20)
         )
 
-        ttk.Label(topbar, text="Vorlage:").pack(side=tk.LEFT)
+        ttk.Label(topbar, text="Vorlage:", foreground=PALETTE["fg_secondary"]).pack(side=tk.LEFT)
         self.cmb_templates = ttk.Combobox(
             topbar,
             textvariable=self.var_template_name,
@@ -151,218 +141,228 @@ class KalenderDingsApp(tk.Tk):
             side=tk.LEFT, padx=2
         )
 
+        # Zahnrad ganz oben rechts
         ttk.Button(
-            topbar, text="Eigene Termine (3 Spalten)…", command=self._open_event_editor
-        ).pack(side=tk.RIGHT, padx=(6, 0))
-        ttk.Button(topbar, text="KI-Logins / Keys…", command=self._open_settings).pack(
-            side=tk.RIGHT, padx=(6, 0)
-        )
+            topbar,
+            text="⚙",
+            style="Gear.TButton",
+            width=3,
+            command=lambda: self._open_settings("ai"),
+        ).pack(side=tk.RIGHT, padx=(8, 0))
+        ttk.Button(
+            topbar, text="📅  Eigene Termine (3 Spalten)…", command=self._open_event_editor
+        ).pack(side=tk.RIGHT)
 
-        body = ttk.Frame(self, padding=(12, 4, 12, 4))
+        # 3-Spalten-Hauptbereich
+        body = ttk.Frame(self, padding=(14, 4, 14, 4))
         body.pack(fill=tk.BOTH, expand=True)
-        body.columnconfigure(0, weight=0, minsize=290)
+        body.columnconfigure(0, weight=0, minsize=300)
         body.columnconfigure(1, weight=1)
-        body.columnconfigure(2, weight=0, minsize=310)
+        body.columnconfigure(2, weight=0, minsize=320)
         body.rowconfigure(0, weight=1)
 
         self._build_left_config(body)
         self._build_center_preview(body)
-        self._build_right_ai(body)
+        self._build_right_studio(body)
 
     def _build_left_config(self, parent: ttk.Frame) -> None:
         left = ttk.Frame(parent)
-        left.grid(row=0, column=0, sticky=tk.NSEW, padx=(0, 8))
+        left.grid(row=0, column=0, sticky=tk.NSEW, padx=(0, 10))
 
         lf_fmt = ttk.LabelFrame(left, text="Format & Layout (A4–A0)", padding=10)
-        lf_fmt.pack(fill=tk.X, pady=(0, 8))
+        lf_fmt.pack(fill=tk.X, pady=(0, 10))
 
-        ttk.Label(lf_fmt, text="Format:", style="Card.TLabel").grid(
-            row=0, column=0, sticky=tk.W, pady=3
-        )
+        ttk.Label(lf_fmt, text="Format:", style="Card.TLabel").grid(row=0, column=0, sticky=tk.W, pady=3)
         cmb_fmt = ttk.Combobox(
-            lf_fmt,
-            textvariable=self.var_format,
-            values=[f.value for f in PaperFormat],
-            state="readonly",
-            width=14,
+            lf_fmt, textvariable=self.var_format, values=[f.value for f in PaperFormat], state="readonly", width=15
         )
         cmb_fmt.grid(row=0, column=1, sticky=tk.EW, pady=3)
         cmb_fmt.bind("<<ComboboxSelected>>", lambda _e: self._refresh_preview())
 
-        ttk.Label(lf_fmt, text="Ausrichtung:", style="Card.TLabel").grid(
-            row=1, column=0, sticky=tk.W, pady=3
-        )
+        ttk.Label(lf_fmt, text="Ausrichtung:", style="Card.TLabel").grid(row=1, column=0, sticky=tk.W, pady=3)
         cmb_ori = ttk.Combobox(
-            lf_fmt,
-            textvariable=self.var_orientation,
-            values=[o.value for o in Orientation],
-            state="readonly",
-            width=14,
+            lf_fmt, textvariable=self.var_orientation, values=[o.value for o in Orientation], state="readonly", width=15
         )
         cmb_ori.grid(row=1, column=1, sticky=tk.EW, pady=3)
         cmb_ori.bind("<<ComboboxSelected>>", lambda _e: self._refresh_preview())
 
-        ttk.Label(lf_fmt, text="Kalendertyp:", style="Card.TLabel").grid(
-            row=2, column=0, sticky=tk.W, pady=3
-        )
+        ttk.Label(lf_fmt, text="Kalendertyp:", style="Card.TLabel").grid(row=2, column=0, sticky=tk.W, pady=3)
         ttk.Combobox(
-            lf_fmt,
-            textvariable=self.var_cal_type,
-            values=[t.value for t in CalendarType],
-            state="readonly",
-            width=14,
+            lf_fmt, textvariable=self.var_cal_type, values=[t.value for t in CalendarType], state="readonly", width=15
         ).grid(row=2, column=1, sticky=tk.EW, pady=3)
 
-        ttk.Label(lf_fmt, text="Beschnitt (mm):", style="Card.TLabel").grid(
-            row=3, column=0, sticky=tk.W, pady=3
+        ttk.Label(lf_fmt, text="Beschnitt (mm):", style="Card.TLabel").grid(row=3, column=0, sticky=tk.W, pady=3)
+        ttk.Spinbox(lf_fmt, from_=0.0, to=10.0, increment=0.5, textvariable=self.var_bleed, width=12).grid(
+            row=3, column=1, sticky=tk.EW, pady=3
         )
-        ttk.Spinbox(
-            lf_fmt, from_=0.0, to=10.0, increment=0.5, textvariable=self.var_bleed, width=12
-        ).grid(row=3, column=1, sticky=tk.EW, pady=3)
 
-        ttk.Label(lf_fmt, text="Design-Theme:", style="Card.TLabel").grid(
-            row=4, column=0, sticky=tk.W, pady=3
-        )
+        ttk.Label(lf_fmt, text="PDF-Theme:", style="Card.TLabel").grid(row=4, column=0, sticky=tk.W, pady=3)
         cmb_theme = ttk.Combobox(
-            lf_fmt,
-            textvariable=self.var_theme,
-            values=["classic_light", "dark_slate"],
-            state="readonly",
-            width=14,
+            lf_fmt, textvariable=self.var_theme, values=["classic_light", "dark_slate"], state="readonly", width=15
         )
         cmb_theme.grid(row=4, column=1, sticky=tk.EW, pady=3)
         cmb_theme.bind("<<ComboboxSelected>>", lambda _e: self._refresh_preview())
         lf_fmt.columnconfigure(1, weight=1)
 
-        lf_time = ttk.LabelFrame(left, text="Jahr & Monatsauswahl", padding=10)
-        lf_time.pack(fill=tk.X, pady=(0, 8))
+        # Jahr & 3x4 Monats-Pills
+        lf_time = ttk.LabelFrame(left, text="Jahr & Monate", padding=10)
+        lf_time.pack(fill=tk.X, pady=(0, 10))
 
         row_y = ttk.Frame(lf_time, style="Card.TFrame")
-        row_y.pack(fill=tk.X, pady=(0, 6))
+        row_y.pack(fill=tk.X, pady=(0, 8))
         ttk.Label(row_y, text="Jahr:", style="Card.TLabel").pack(side=tk.LEFT)
-        sp_y = ttk.Spinbox(
-            row_y,
-            from_=2025,
-            to=2035,
-            textvariable=self.var_year,
-            width=8,
-            command=self._refresh_preview,
-        )
-        sp_y.pack(side=tk.LEFT, padx=(8, 0))
+        ttk.Spinbox(
+            row_y, from_=2025, to=2035, textvariable=self.var_year, width=8, command=self._refresh_preview
+        ).pack(side=tk.LEFT, padx=(8, 0))
 
-        self.lst_months = tk.Listbox(
-            lf_time,
-            height=12,
-            bg="#1b222c",
-            fg="#e6edf3",
-            selectbackground="#1f6feb",
-            relief=tk.FLAT,
-            exportselection=False,
-        )
-        for m in range(1, 13):
-            self.lst_months.insert(tk.END, f"{m:02d} – {MONTH_SHORT_DE[m]}")
-        self.lst_months.selection_set(0)
-        self.lst_months.bind("<<ListboxSelect>>", self._on_month_select)
-        self.lst_months.pack(fill=tk.X)
+        pills_grid = ttk.Frame(lf_time, style="Card.TFrame")
+        pills_grid.pack(fill=tk.X)
+        for idx, text in enumerate(MONTH_PILLS):
+            m = idx + 1
+            r, c = divmod(idx, 3)
+            btn = ttk.Button(
+                pills_grid,
+                text=text,
+                style="Month.TButton",
+                command=lambda month_num=m: self._select_month(month_num),
+            )
+            btn.grid(row=r, column=c, sticky=tk.EW, padx=2, pady=2)
+            self._month_buttons[m] = btn
+        for c in range(3):
+            pills_grid.columnconfigure(c, weight=1)
 
-        lf_reg = ttk.LabelFrame(left, text="Feiertage & Schulferien", padding=10)
+        # Region & Feiertage
+        lf_reg = ttk.LabelFrame(left, text="Region & Feiertage", padding=10)
         lf_reg.pack(fill=tk.X)
 
         ttk.Label(lf_reg, text="Bundesland:", style="Card.TLabel").pack(anchor=tk.W)
         cmb_state = ttk.Combobox(
-            lf_reg,
-            textvariable=self.var_state,
-            values=sorted(BUNDESLAENDER.keys()),
-            state="readonly",
+            lf_reg, textvariable=self.var_state, values=sorted(BUNDESLAENDER.keys()), state="readonly"
         )
         cmb_state.pack(fill=tk.X, pady=(2, 6))
         cmb_state.bind("<<ComboboxSelected>>", lambda _e: self._refresh_preview())
 
         ttk.Checkbutton(
-            lf_reg,
-            text="Feiertage einblenden",
-            variable=self.var_show_holidays,
-            command=self._refresh_preview,
+            lf_reg, text="Feiertage einblenden", variable=self.var_show_holidays, command=self._refresh_preview
         ).pack(anchor=tk.W)
         ttk.Checkbutton(
-            lf_reg,
-            text="Schulferien markieren",
-            variable=self.var_show_vacations,
-            command=self._refresh_preview,
+            lf_reg, text="Schulferien markieren", variable=self.var_show_vacations, command=self._refresh_preview
         ).pack(anchor=tk.W)
         ttk.Checkbutton(
-            lf_reg,
-            text="Ferien-Matrix auf Rückseite (40°)",
-            variable=self.var_matrix_back,
+            lf_reg, text="Ferien-Matrix auf Rückseite (40°)", variable=self.var_matrix_back
         ).pack(anchor=tk.W)
 
     def _build_center_preview(self, parent: ttk.Frame) -> None:
         center = ttk.LabelFrame(parent, text="Live-Vorschau (aktueller Monat)", padding=10)
         center.grid(row=0, column=1, sticky=tk.NSEW, padx=4)
-
-        self.canvas = tk.Canvas(center, bg="#131922", highlightthickness=0)
+        self.canvas = tk.Canvas(center, bg="#0b0f15", highlightthickness=0)
         self.canvas.pack(fill=tk.BOTH, expand=True)
         self.canvas.bind("<Configure>", lambda _e: self._refresh_preview())
 
-    def _build_right_ai(self, parent: ttk.Frame) -> None:
-        right = ttk.LabelFrame(parent, text="KI-Bildassistent & Monatsbild", padding=10)
-        right.grid(row=0, column=2, sticky=tk.NSEW, padx=(8, 0))
+    def _build_right_studio(self, parent: ttk.Frame) -> None:
+        right = ttk.Frame(parent)
+        right.grid(row=0, column=2, sticky=tk.NSEW, padx=(10, 0))
 
-        ttk.Label(right, text="KI-Anbieter:", style="Card.TLabel").pack(anchor=tk.W)
-        ttk.Combobox(
-            right,
-            textvariable=self.var_provider,
-            values=["pollinations", "openai_dalle", "fal_flux", "comfyui"],
-            state="readonly",
-        ).pack(fill=tk.X, pady=(2, 8))
+        # Karte 1: KI-Studio
+        lf_ai = ttk.LabelFrame(right, text="KI-Studio & Bild-Engine", padding=10)
+        lf_ai.pack(fill=tk.X, pady=(0, 10))
 
-        ttk.Label(right, text="Stil-Preset:", style="Card.TLabel").pack(anchor=tk.W)
-        ttk.Combobox(
-            right,
-            textvariable=self.var_style,
-            values=list(STYLE_PRESETS.keys()),
-            state="readonly",
-        ).pack(fill=tk.X, pady=(2, 8))
-
-        ttk.Label(right, text="Motiv-Beschreibung (Prompt):", style="Card.TLabel").pack(
-            anchor=tk.W
+        ttk.Label(lf_ai, text="KI-Anbieter (konfigurierbar in ⚙):", style="Card.TLabel").pack(anchor=tk.W)
+        self.cmb_providers = ttk.Combobox(
+            lf_ai, textvariable=self.var_provider_display, state="readonly"
         )
+        self.cmb_providers.pack(fill=tk.X, pady=(2, 8))
+
+        ttk.Label(lf_ai, text="Stil-Preset:", style="Card.TLabel").pack(anchor=tk.W)
+        ttk.Combobox(
+            lf_ai, textvariable=self.var_style, values=list(STYLE_PRESETS.keys()), state="readonly"
+        ).pack(fill=tk.X, pady=(2, 8))
+
+        ttk.Label(lf_ai, text="Motiv-Beschreibung (Prompt):", style="Card.TLabel").pack(anchor=tk.W)
         self.txt_prompt = tk.Text(
-            right,
-            height=6,
-            bg="#1b222c",
-            fg="#e6edf3",
-            insertbackground="#ffffff",
+            lf_ai,
+            height=5,
+            bg=PALETTE["bg_input"],
+            fg=PALETTE["fg_primary"],
+            insertbackground=PALETTE["teal_bright"],
             relief=tk.FLAT,
             wrap=tk.WORD,
             font=("Segoe UI", 9),
+            padx=6,
+            pady=6,
         )
         self.txt_prompt.pack(fill=tk.X, pady=(2, 8))
 
         self.btn_gen_ai = ttk.Button(
-            right, text="KI-Bild für diesen Monat generieren", command=self._generate_ai_image
+            lf_ai,
+            text="✦  KI-Bild für diesen Monat generieren",
+            style="Accent.TButton",
+            command=self._generate_ai_image,
         )
-        self.btn_gen_ai.pack(fill=tk.X, pady=(0, 6))
+        self.btn_gen_ai.pack(fill=tk.X, pady=(0, 4))
 
         ttk.Button(
-            right, text="Eigenes Foto für diesen Monat wählen…", command=self._choose_local_image
-        ).pack(fill=tk.X, pady=(0, 6))
+            lf_ai, text="📋 Bild aus Zwischenablage einfügen", command=self._paste_clipboard_image
+        ).pack(fill=tk.X)
+
+        # Karte 2: Collage & Ebenen-Studio
+        lf_col = ttk.LabelFrame(right, text="Collage & Ebenen-Studio (2–6 Fotos)", padding=10)
+        lf_col.pack(fill=tk.X)
 
         ttk.Button(
-            right, text="Collage erstellen (2–6 Fotos)…", command=self._open_collage_dialog
-        ).pack(fill=tk.X, pady=(0, 6))
+            lf_col,
+            text="⊞  Collage & Ebenen-Studio öffnen…",
+            style="Coral.TButton",
+            command=self._open_collage_dialog,
+        ).pack(fill=tk.X, pady=(0, 8))
 
-        ttk.Button(
-            right, text="Bild für diesen Monat entfernen", command=self._clear_month_image
-        ).pack(fill=tk.X, pady=(0, 12))
+        row_pic = ttk.Frame(lf_col, style="Card.TFrame")
+        row_pic.pack(fill=tk.X, pady=(0, 8))
+        ttk.Button(row_pic, text="Einzelfoto wählen…", command=self._choose_local_image).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4)
+        )
+        ttk.Button(row_pic, text="Entfernen", style="Danger.TButton", command=self._clear_month_image).pack(
+            side=tk.RIGHT
+        )
 
         self.lbl_events_info = ttk.Label(
-            right,
+            lf_col,
             text="Eigene Termine: 0 aktiv",
-            style="Card.TLabel",
+            style="Muted.TLabel",
             wraplength=280,
         )
-        self.lbl_events_info.pack(anchor=tk.W, pady=(8, 0))
+        self.lbl_events_info.pack(anchor=tk.W, pady=(4, 0))
+
+    def _reload_providers(self) -> None:
+        settings = self.settings_store.load()
+        providers = settings.get("ai_providers", [])
+        default_id = settings.get("default_provider", "pollinations")
+        self._provider_map.clear()
+        labels: list[str] = []
+        default_label = ""
+        for p in providers:
+            if not p.get("enabled", True):
+                continue
+            label = str(p["name"])
+            self._provider_map[label] = p
+            labels.append(label)
+            if p.get("id") == default_id:
+                default_label = label
+        self.cmb_providers.configure(values=labels)
+        if default_label:
+            self.var_provider_display.set(default_label)
+        elif labels:
+            self.var_provider_display.set(labels[0])
+
+    def _select_month(self, month: int) -> None:
+        self.var_month.set(month)
+        self._update_month_pills()
+        self._refresh_preview()
+
+    def _update_month_pills(self) -> None:
+        active = self.var_month.get()
+        for m, btn in self._month_buttons.items():
+            btn.configure(style="MonthActive.TButton" if m == active else "Month.TButton")
 
     def _load_initial_defaults(self) -> None:
         templates = self.template_manager.list_templates()
@@ -370,7 +370,14 @@ class KalenderDingsApp(tk.Tk):
             self.var_template_name.set(templates[0])
             self._load_template(silent=True)
 
+    def _current_provider_cfg(self) -> dict[str, Any]:
+        label = self.var_provider_display.get()
+        if label in self._provider_map:
+            return self._provider_map[label]
+        return next(iter(self._provider_map.values()), {"id": "pollinations", "name": "Pollinations.ai", "kind": "pollinations"})
+
     def _current_template(self) -> CalendarTemplate:
+        prov_cfg = self._current_provider_cfg()
         return CalendarTemplate(
             name=self.var_template_name.get().strip() or f"Kalender {self.var_year.get()}",
             calendar_type=CalendarType(self.var_cal_type.get()),
@@ -385,17 +392,11 @@ class KalenderDingsApp(tk.Tk):
             vacation_matrix_rotation_deg=40.0,
             events_file=self.current_events_name,
             ai_style=AIStyleConfig(
-                provider=self.var_provider.get(),
+                provider=str(prov_cfg.get("id", "pollinations")),
                 style_preset=self.var_style.get(),
                 base_prompt=self.txt_prompt.get("1.0", tk.END).strip(),
             ),
         )
-
-    def _on_month_select(self, _event=None) -> None:
-        sel = self.lst_months.curselection()
-        if sel:
-            self.var_month.set(sel[0] + 1)
-            self._refresh_preview()
 
     def _refresh_preview(self) -> None:
         self.canvas.delete("all")
@@ -423,7 +424,7 @@ class KalenderDingsApp(tk.Tk):
         fg = "#f0f6fc" if is_dark else "#1b2430"
 
         self.canvas.create_rectangle(
-            x0, y0, x0 + page_w, y0 + page_h, fill=bg, outline="#4b5563", width=2
+            x0, y0, x0 + page_w, y0 + page_h, fill=bg, outline=PALETTE["border"], width=2
         )
 
         margin = page_w * 0.06
@@ -460,12 +461,7 @@ class KalenderDingsApp(tk.Tk):
 
         vacations = self.vacation_provider.get_vacations(year, allow_online=False)
         entries = self.calendar_engine.build_month(
-            year,
-            month,
-            tpl,
-            custom_events=self.current_events,
-            vacations=vacations,
-            compact_events=True,
+            year, month, tpl, custom_events=self.current_events, vacations=vacations, compact_events=True
         )
         grid_y0 = title_y + page_h * 0.04
         grid_h = (y0 + page_h - margin) - grid_y0
@@ -501,12 +497,7 @@ class KalenderDingsApp(tk.Tk):
                 elif entry and entry.is_weekend:
                     cell_bg = "#252f3d" if is_dark else "#f3f4f6"
                 self.canvas.create_rectangle(
-                    rx,
-                    ry,
-                    rx + col_w,
-                    ry + row_h,
-                    fill=cell_bg,
-                    outline="#374151" if is_dark else "#d1d5db",
+                    rx, ry, rx + col_w, ry + row_h, fill=cell_bg, outline="#374151" if is_dark else "#d1d5db"
                 )
                 if entry:
                     num_col = "#ef4444" if (entry.holiday_name or entry.is_weekend) else fg
@@ -524,7 +515,7 @@ class KalenderDingsApp(tk.Tk):
                             ry + row_h - 4,
                             anchor=tk.SW,
                             text=entry.custom_events[0][:10],
-                            fill="#60a5fa" if is_dark else "#1d4ed8",
+                            fill=PALETTE["teal_bright"] if is_dark else "#1d4ed8",
                             font=("Segoe UI", max(6, int(page_w * 0.014))),
                         )
 
@@ -541,14 +532,14 @@ class KalenderDingsApp(tk.Tk):
             y,
             x + w,
             y + h,
-            fill="#273242" if is_dark else "#f1f5f9",
-            outline="#475569" if is_dark else "#cbd5e1",
+            fill="#1b2432" if is_dark else "#f1f5f9",
+            outline="#334155" if is_dark else "#cbd5e1",
             dash=(4, 3),
         )
         self.canvas.create_text(
             x + w / 2,
             y + h / 2,
-            text=f"Bildbereich – {MONTH_SHORT_DE[month]} {year}\n(KI generieren oder Foto wählen)",
+            text=f"Bildbereich – {MONTH_SHORT_DE[month]} {year}\n(KI generieren, Foto oder Collage wählen)",
             fill="#94a3b8",
             justify=tk.CENTER,
             font=("Segoe UI", 9),
@@ -573,10 +564,14 @@ class KalenderDingsApp(tk.Tk):
         self.var_show_holidays.set(tpl.show_holidays)
         self.var_show_vacations.set(tpl.show_school_holidays)
         self.var_matrix_back.set(tpl.vacation_matrix_back_cover)
-        self.var_provider.set(tpl.ai_style.provider)
         self.var_style.set(tpl.ai_style.style_preset)
         self.txt_prompt.delete("1.0", tk.END)
         self.txt_prompt.insert("1.0", tpl.ai_style.base_prompt)
+
+        for label, cfg in self._provider_map.items():
+            if cfg.get("id") == tpl.ai_style.provider:
+                self.var_provider_display.set(label)
+                break
 
         if tpl.events_file:
             try:
@@ -585,7 +580,7 @@ class KalenderDingsApp(tk.Tk):
             except FileNotFoundError:
                 self.current_events = []
                 self.current_events_name = None
-        self.var_status.set(f"Vorlage '{tpl.name}' geladen.")
+        self.var_status.set(f"● Vorlage '{tpl.name}' geladen.")
         self._refresh_preview()
 
     def _save_template(self) -> None:
@@ -602,25 +597,23 @@ class KalenderDingsApp(tk.Tk):
         saved_path = self.template_manager.save_template(tpl)
         self.cmb_templates.configure(values=self.template_manager.list_templates())
         self.var_template_name.set(saved_path.stem)
-        self.var_status.set(f"Vorlage gespeichert: {saved_path.name}")
+        self.var_status.set(f"● Vorlage gespeichert: {saved_path.name}")
 
     def _open_event_editor(self) -> None:
         def _on_apply(events: list[CustomEvent], list_name: str | None) -> None:
             self.current_events = events
             self.current_events_name = list_name
-            self.var_status.set(f"{len(events)} eigene Termine übernommen.")
+            self.var_status.set(f"● {len(events)} eigene Termine übernommen.")
             self._refresh_preview()
 
         EventEditorDialog(
-            self,
-            self.template_manager,
-            self.current_events,
-            self.current_events_name,
-            _on_apply,
+            self, self.template_manager, self.current_events, self.current_events_name, _on_apply
         )
 
-    def _open_settings(self) -> None:
-        SettingsDialog(self, self.settings_store)
+    def _open_settings(self, section: str = "ai") -> None:
+        SettingsDialog(
+            self, self.settings_store, initial_section=section, on_saved=self._reload_providers
+        )
 
     def _choose_local_image(self) -> None:
         path = filedialog.askopenfilename(
@@ -631,8 +624,29 @@ class KalenderDingsApp(tk.Tk):
         if path:
             month = self.var_month.get()
             self.month_images[month] = Path(path)
-            self.var_status.set(f"Foto für {MONTH_SHORT_DE[month]} gesetzt.")
+            self.var_status.set(f"● Foto für {MONTH_SHORT_DE[month]} gesetzt.")
             self._refresh_preview()
+
+    def _paste_clipboard_image(self) -> None:
+        try:
+            clip = ImageGrab.grabclipboard()
+        except Exception as exc:
+            messagebox.showwarning("Zwischenablage", str(exc), parent=self)
+            return
+        if isinstance(clip, Image.Image):
+            month = self.var_month.get()
+            year = self.var_year.get()
+            out = self.app_data_dir / "images" / f"clipboard_{year}_{month:02d}.png"
+            clip.convert("RGB").save(out, format="PNG")
+            self.month_images[month] = out
+            self.var_status.set(f"● Bild aus Zwischenablage für {MONTH_SHORT_DE[month]} eingefügt.")
+            self._refresh_preview()
+        else:
+            messagebox.showinfo(
+                "Kein Bild gefunden",
+                "In der Zwischenablage liegt aktuell kein Bild (im Browser: Rechtsklick → Bild kopieren).",
+                parent=self,
+            )
 
     def _open_collage_dialog(self) -> None:
         month = self.var_month.get()
@@ -640,18 +654,18 @@ class KalenderDingsApp(tk.Tk):
 
         def _on_apply(collage_path: Path) -> None:
             self.month_images[month] = collage_path
-            self.var_status.set(f"Collage für {MONTH_SHORT_DE[month]} übernommen.")
+            self.var_status.set(f"● Collage für {MONTH_SHORT_DE[month]} übernommen.")
             self._refresh_preview()
 
         CollageDialog(
             self,
             app_data_dir=self.app_data_dir,
             settings_store=self.settings_store,
-            default_provider=self.var_provider.get(),
             month_label=MONTH_SHORT_DE[month],
             year=year,
             month=month,
             on_apply=_on_apply,
+            on_settings_changed=self._reload_providers,
         )
 
     def _clear_month_image(self) -> None:
@@ -663,23 +677,7 @@ class KalenderDingsApp(tk.Tk):
         tpl = self._current_template()
         month = self.var_month.get()
         year = self.var_year.get()
-        provider_name = tpl.ai_style.provider
-        settings = self.settings_store.load().get("providers", {})
-
-        try:
-            if provider_name == "pollinations":
-                provider = PollinationsProvider()
-            elif provider_name == "openai_dalle":
-                provider = OpenAIDalleProvider(api_key=settings.get("openai_api_key", ""))
-            elif provider_name == "fal_flux":
-                provider = FalFluxProvider(api_key=settings.get("fal_api_key", ""))
-            else:
-                provider = ComfyUIProvider(
-                    base_url=settings.get("comfyui_url", "http://127.0.0.1:8188")
-                )
-        except Exception as exc:
-            messagebox.showwarning("KI-Anmeldung nötig", str(exc), parent=self)
-            return
+        cfg = self._current_provider_cfg()
 
         w, h = ASPECT_DIMENSIONS.get((tpl.paper_format, tpl.orientation), (1024, 1280))
         prompt, neg = build_calendar_prompt(
@@ -688,10 +686,37 @@ class KalenderDingsApp(tk.Tk):
             paper_format=tpl.paper_format,
             orientation=tpl.orientation,
         )
-        req = ImageRequest(prompt=prompt, negative_prompt=neg, width=w, height=h)
 
+        # Browser-Brücke: Prompt in Zwischenablage + Web-URL öffnen
+        if cfg.get("kind") == "browser_bridge":
+            self.clipboard_clear()
+            self.clipboard_append(prompt)
+            url = str(cfg.get("base_url", ""))
+            if url.startswith("http"):
+                webbrowser.open(url)
+            self.var_status.set(f"● Prompt kopiert & {cfg['name']} im Browser geöffnet.")
+            messagebox.showinfo(
+                "Browser-Brücke",
+                "Der fertige Prompt liegt in deiner Zwischenablage (Strg+V im Browser).\n"
+                "Kopiere das fertige Bild anschließend dort und klicke hier auf 'Bild aus Zwischenablage einfügen'.",
+                parent=self,
+            )
+            return
+
+        try:
+            provider = create_provider_from_config(cfg)
+        except Exception as exc:
+            if messagebox.askyesno(
+                "KI-Anmeldung nötig",
+                f"{exc}\n\nEinstellungen (⚙) jetzt direkt öffnen?",
+                parent=self,
+            ):
+                self._open_settings("ai")
+            return
+
+        req = ImageRequest(prompt=prompt, negative_prompt=neg, width=w, height=h)
         self.btn_gen_ai.configure(state=tk.DISABLED)
-        self.var_status.set(f"Generiere KI-Bild für {MONTH_SHORT_DE[month]} via {provider_name}…")
+        self.var_status.set(f"● Generiere KI-Bild für {MONTH_SHORT_DE[month]} via {cfg['name']}…")
 
         def worker() -> None:
             try:
@@ -708,21 +733,24 @@ class KalenderDingsApp(tk.Tk):
     def _on_ai_done(self, month: int, path: Path | None, error: str | None) -> None:
         self.btn_gen_ai.configure(state=tk.NORMAL)
         if error:
-            self.var_status.set("KI-Generierung fehlgeschlagen.")
+            self.var_status.set("● KI-Generierung fehlgeschlagen.")
             messagebox.showerror("KI-Fehler", error, parent=self)
             return
         if path:
             self.month_images[month] = path
-            self.var_status.set(f"KI-Bild für {MONTH_SHORT_DE[month]} gespeichert.")
+            self.var_status.set(f"● KI-Bild für {MONTH_SHORT_DE[month]} gespeichert.")
             self._refresh_preview()
 
     def _export_pdf(self) -> None:
         year = self.var_year.get()
         tpl = self._current_template()
+        settings = self.settings_store.load()
+        out_dir = str(settings.get("general", {}).get("output_dir", "")).strip()
         default_name = f"Kalender_{year}_{tpl.paper_format.value}_{tpl.primary_state}.pdf"
         out = filedialog.asksaveasfilename(
             title="Druckfertiges PDF speichern",
             defaultextension=".pdf",
+            initialdir=out_dir if out_dir and Path(out_dir).exists() else None,
             initialfile=default_name,
             filetypes=[("PDF-Dokument", "*.pdf")],
             parent=self,
@@ -730,17 +758,13 @@ class KalenderDingsApp(tk.Tk):
         if not out:
             return
         out_path = Path(out)
-        self.var_status.set("Erzeuge druckfertiges PDF…")
+        self.var_status.set("● Erzeuge druckfertiges PDF…")
 
         def worker() -> None:
             try:
                 vacations = self.vacation_provider.get_vacations(year, allow_online=True)
                 year_data = self.calendar_engine.build_year(
-                    year,
-                    tpl,
-                    custom_events=self.current_events,
-                    vacations=vacations,
-                    compact_events=True,
+                    year, tpl, custom_events=self.current_events, vacations=vacations, compact_events=True
                 )
                 self.pdf_renderer.render_year_pdf(
                     year=year,
@@ -759,11 +783,15 @@ class KalenderDingsApp(tk.Tk):
 
     def _on_pdf_done(self, out_path: Path | None, error: str | None) -> None:
         if error:
-            self.var_status.set("PDF-Export fehlgeschlagen.")
+            self.var_status.set("● PDF-Export fehlgeschlagen.")
             messagebox.showerror("Export-Fehler", error, parent=self)
             return
         if out_path:
-            self.var_status.set(f"Fertig! PDF gespeichert: {out_path.name}")
+            self.var_status.set(f"● Fertig! PDF gespeichert: {out_path.name}")
+            action = self.settings_store.load().get("print", {}).get("after_export_action", "open")
+            if action == "none":
+                messagebox.showinfo("PDF fertig", f"Kalender erstellt:\n{out_path}", parent=self)
+                return
             if messagebox.askyesno(
                 "PDF fertig",
                 f"Kalender erfolgreich erstellt:\n{out_path}\n\nDirekt öffnen?",

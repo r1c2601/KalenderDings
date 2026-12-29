@@ -6,6 +6,7 @@ from tkinter import messagebox, simpledialog, ttk
 
 from kalenderdings.core.models import CustomEvent
 from kalenderdings.core.template_manager import TemplateManager
+from kalenderdings.gui.theme import apply_ultrachic_theme
 
 
 class EventEditorDialog(tk.Toplevel):
@@ -25,6 +26,7 @@ class EventEditorDialog(tk.Toplevel):
         self.minsize(680, 420)
         self.transient(parent)
         self.grab_set()
+        apply_ultrachic_theme(self)
 
         self.manager = manager
         self.events: list[CustomEvent] = list(events)

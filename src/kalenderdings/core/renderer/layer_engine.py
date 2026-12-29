@@ -1,0 +1,355 @@
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+from io import BytesIO
+from pathlib import Path
+
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
+
+from kalenderdings.core.renderer.textures import generate_texture
+
+BLEND_MODES: dict[str, str] = {
+    "normal": "Normal",
+    "multiply": "Multiplizieren",
+    "screen": "Aufhellen (Screen)",
+    "soft_light": "Weiches Licht",
+}
+
+CROP_RATIOS: dict[str, float | None] = {
+    "Frei": None,
+    "1:1 (Quadrat)": 1.0,
+    "4:3": 4.0 / 3.0,
+    "3:2": 3.0 / 2.0,
+    "16:9": 16.0 / 9.0,
+}
+
+
+@dataclass
+class Layer:
+    name: str
+    kind: str = "image"  # "image" | "text"
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
+    image_path: Path | None = None
+    processed_path: Path | None = None  # z. B. freigestellte RGBA-PNG
+    visible: bool = True
+    opacity: float = 1.0  # 0.0 .. 1.0
+    blend_mode: str = "normal"
+    x_rel: float = 0.5  # Mittelpunkt X (0..1)
+    y_rel: float = 0.5  # Mittelpunkt Y (0..1)
+    width_rel: float = 0.45  # Breite relativ zur Leinwand (0.05..1.5)
+    height_rel: float | None = None  # optional feste Höhe (für Raster-Slots)
+    rotation: float = 0.0
+    crop_box: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)  # l, t, r, b
+    crop_focus: str = "top"
+    border_px: int = 8
+    border_color: str = "#ffffff"
+    shadow: bool = True
+    polaroid_style: bool = False
+    polaroid_caption: str = ""
+    text: str = ""
+    text_color: str = "#ffffff"
+    font_size: int = 44
+
+    def active_image_path(self) -> Path | None:
+        if self.processed_path and self.processed_path.exists():
+            return self.processed_path
+        if self.image_path and self.image_path.exists():
+            return self.image_path
+        return None
+
+
+@dataclass
+class LayerDocument:
+    width: int = 1600
+    height: int = 1200
+    bg_color: str = "#161e2a"
+    bg_texture: str = "none"
+    bg_image_path: Path | None = None
+    layers: list[Layer] = field(default_factory=list)
+
+
+def _load_font(size: int) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
+    for candidate in (
+        "segoeui.ttf",
+        "arial.ttf",
+        "DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ):
+        try:
+            return ImageFont.truetype(candidate, max(10, size))
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def _apply_blend(base_rgb: Image.Image, top_rgb: Image.Image, mode: str) -> Image.Image:
+    if mode == "multiply":
+        return ImageChops.multiply(base_rgb, top_rgb)
+    if mode == "screen":
+        return ImageChops.screen(base_rgb, top_rgb)
+    if mode == "soft_light":
+        return ImageChops.soft_light(base_rgb, top_rgb)
+    return top_rgb
+
+
+class LayerEngine:
+    """Rendert ein mehrschichtiges Dokument mit Ebenen, Mischmodi, Zuschnitt, Texturen & Schatten."""
+
+    @staticmethod
+    def apply_layout_preset(doc: LayerDocument, layout_key: str, border_px: int = 8) -> None:
+        """Ordnet alle sichtbaren Bild-Ebenen sauber nach einem Layout-Preset an."""
+        img_layers = [lay for lay in doc.layers if lay.kind == "image"]
+        if not img_layers:
+            return
+
+        for lay in img_layers:
+            lay.polaroid_style = layout_key == "polaroid"
+            lay.border_px = border_px
+            lay.shadow = layout_key == "polaroid"
+
+        if layout_key == "polaroid":
+            count = min(len(img_layers), 5)
+            presets: dict[int, list[tuple[float, float, float, float]]] = {
+                1: [(0.50, 0.50, 0.42, -3.0)],
+                2: [(0.32, 0.50, 0.40, -7.0), (0.68, 0.50, 0.40, 6.0)],
+                3: [(0.24, 0.52, 0.36, -8.0), (0.50, 0.46, 0.36, 2.0), (0.76, 0.53, 0.36, 7.0)],
+                4: [
+                    (0.27, 0.32, 0.32, -7.0),
+                    (0.73, 0.31, 0.32, 6.0),
+                    (0.30, 0.69, 0.32, 4.0),
+                    (0.71, 0.68, 0.32, -5.0),
+                ],
+                5: [
+                    (0.22, 0.32, 0.30, -8.0),
+                    (0.78, 0.31, 0.30, 7.0),
+                    (0.25, 0.70, 0.30, 5.0),
+                    (0.75, 0.70, 0.30, -6.0),
+                    (0.50, 0.50, 0.30, 1.5),
+                ],
+            }
+            for lay, (cx, cy, wr, rot) in zip(img_layers[:5], presets[count], strict=False):
+                lay.x_rel = cx
+                lay.y_rel = cy
+                lay.width_rel = wr
+                lay.height_rel = None
+                lay.rotation = rot
+            return
+
+        # Normalized slot boxes: (cx, cy, w_rel, h_rel)
+        if layout_key == "grid_2x2":
+            slots = [
+                (0.27, 0.27, 0.44, 0.44),
+                (0.73, 0.27, 0.44, 0.44),
+                (0.27, 0.73, 0.44, 0.44),
+                (0.73, 0.73, 0.44, 0.44),
+            ]
+        elif layout_key == "hero_left_2_right":
+            slots = [
+                (0.32, 0.50, 0.56, 0.90),
+                (0.78, 0.27, 0.34, 0.44),
+                (0.78, 0.73, 0.34, 0.44),
+            ]
+        elif layout_key == "hero_top_2_bottom":
+            slots = [
+                (0.50, 0.31, 0.92, 0.54),
+                (0.27, 0.77, 0.45, 0.36),
+                (0.73, 0.77, 0.45, 0.36),
+            ]
+        elif layout_key == "strip_3_horizontal":
+            slots = [
+                (0.18, 0.50, 0.29, 0.90),
+                (0.50, 0.50, 0.29, 0.90),
+                (0.82, 0.50, 0.29, 0.90),
+            ]
+        elif layout_key == "grid_2x3":
+            slots = [
+                (0.18, 0.27, 0.29, 0.44),
+                (0.50, 0.27, 0.29, 0.44),
+                (0.82, 0.27, 0.29, 0.44),
+                (0.18, 0.73, 0.29, 0.44),
+                (0.50, 0.73, 0.29, 0.44),
+                (0.82, 0.73, 0.29, 0.44),
+            ]
+        else:
+            slots = [(0.50, 0.50, 0.90, 0.90)]
+
+        for idx, lay in enumerate(img_layers):
+            cx, cy, wr, hr = slots[idx % len(slots)]
+            lay.x_rel = cx
+            lay.y_rel = cy
+            lay.width_rel = wr
+            lay.height_rel = hr
+            lay.rotation = 0.0
+
+    @staticmethod
+    def render_image(doc: LayerDocument, target_width: int | None = None, target_height: int | None = None) -> Image.Image:
+        w = target_width or doc.width
+        h = target_height or doc.height
+        scale = w / max(float(doc.width), 1.0)
+
+        # 1. Hintergrund (KI-Bild > Offline-Textur > Volltonfarbe)
+        if doc.bg_image_path and doc.bg_image_path.exists():
+            with Image.open(doc.bg_image_path) as bg:
+                canvas = ImageOps.fit(
+                    bg.convert("RGB"),
+                    (w, h),
+                    method=Image.Resampling.LANCZOS,
+                    centering=(0.5, 0.5),
+                ).convert("RGBA")
+        elif doc.bg_texture and doc.bg_texture != "none":
+            canvas = generate_texture(doc.bg_texture, w, h, base_color=doc.bg_color)
+        else:
+            canvas = Image.new("RGBA", (w, h), doc.bg_color)
+
+        # 2. Ebenen von unten nach oben rendern
+        for layer in doc.layers:
+            if not layer.visible or layer.opacity <= 0.0:
+                continue
+            rendered_layer = LayerEngine._render_single_layer(layer, w, h, scale)
+            if rendered_layer is None:
+                continue
+            overlay, dest_x, dest_y = rendered_layer
+            canvas = LayerEngine._composite_layer(
+                canvas, overlay, dest_x, dest_y, layer.opacity, layer.blend_mode
+            )
+
+        return canvas
+
+    @staticmethod
+    def render_jpeg_bytes(
+        doc: LayerDocument, target_width: int | None = None, target_height: int | None = None
+    ) -> bytes:
+        img = LayerEngine.render_image(doc, target_width, target_height)
+        buf = BytesIO()
+        img.convert("RGB").save(buf, format="JPEG", quality=95, optimize=True)
+        return buf.getvalue()
+
+    @staticmethod
+    def _render_single_layer(
+        layer: Layer, canvas_w: int, canvas_h: int, scale: float
+    ) -> tuple[Image.Image, int, int] | None:
+        if layer.kind == "text":
+            if not layer.text.strip():
+                return None
+            font = _load_font(max(12, int(layer.font_size * scale)))
+            tmp = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(tmp)
+            bbox = draw.textbbox((0, 0), layer.text, font=font)
+            tw = max(10, bbox[2] - bbox[0] + 16)
+            th = max(10, bbox[3] - bbox[1] + 16)
+            card = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+            cdraw = ImageDraw.Draw(card)
+            if layer.shadow:
+                cdraw.text((10, 10), layer.text, font=font, fill=(0, 0, 0, 150))
+            cdraw.text((8, 8), layer.text, font=font, fill=layer.text_color)
+            if abs(layer.rotation) > 0.1:
+                card = card.rotate(layer.rotation, resample=Image.Resampling.BICUBIC, expand=True)
+            dx = int(canvas_w * layer.x_rel - card.width / 2)
+            dy = int(canvas_h * layer.y_rel - card.height / 2)
+            return card, dx, dy
+
+        path = layer.active_image_path()
+        if path is None:
+            return None
+
+        with Image.open(path) as raw:
+            im = raw.convert("RGBA")
+
+        # Zuschnitt (normalized crop_box)
+        cl, ct, cr, cb = layer.crop_box
+        cl = max(0.0, min(0.95, cl))
+        ct = max(0.0, min(0.95, ct))
+        cr = max(cl + 0.05, min(1.0, cr))
+        cb = max(ct + 0.05, min(1.0, cb))
+        iw, ih = im.size
+        im = im.crop((int(iw * cl), int(ih * ct), int(iw * cr), int(ih * cb)))
+
+        target_w = max(24, int(canvas_w * layer.width_rel))
+        if layer.height_rel is not None:
+            target_h = max(24, int(canvas_h * layer.height_rel))
+        elif layer.polaroid_style:
+            target_h = int(target_w * 1.16)
+        else:
+            aspect = im.height / max(float(im.width), 1.0)
+            target_h = max(24, int(target_w * aspect))
+
+        focus_map = {"center": (0.5, 0.5), "top": (0.5, 0.15), "bottom": (0.5, 0.85)}
+        centering = focus_map.get(layer.crop_focus, (0.5, 0.5))
+
+        is_cutout = layer.processed_path is not None and layer.processed_path.exists()
+
+        if layer.polaroid_style:
+            side_pad = max(8, int(target_w * 0.06))
+            bot_pad = max(24, int(target_h * 0.18))
+            pw = max(20, target_w - 2 * side_pad)
+            ph = max(20, target_h - side_pad - bot_pad)
+            card = Image.new("RGBA", (target_w, target_h), layer.border_color)
+            fitted = ImageOps.fit(im, (pw, ph), method=Image.Resampling.LANCZOS, centering=centering)
+            card.paste(fitted, (side_pad, side_pad), fitted)
+            if layer.polaroid_caption.strip():
+                draw = ImageDraw.Draw(card)
+                font = _load_font(max(10, int(bot_pad * 0.42)))
+                bbox = draw.textbbox((0, 0), layer.polaroid_caption.strip(), font=font)
+                tw = bbox[2] - bbox[0]
+                th = bbox[3] - bbox[1]
+                tx = (target_w - tw) // 2
+                ty = target_h - bot_pad + (bot_pad - th) // 2 - 2
+                draw.text((tx, ty), layer.polaroid_caption.strip(), font=font, fill="#1f2937")
+        else:
+            border = 0 if is_cutout else max(0, int(layer.border_px * scale))
+            inner_w = max(20, target_w - 2 * border)
+            inner_h = max(20, target_h - 2 * border)
+            fitted = ImageOps.fit(
+                im, (inner_w, inner_h), method=Image.Resampling.LANCZOS, centering=centering
+            )
+            if border > 0:
+                card = Image.new("RGBA", (target_w, target_h), layer.border_color)
+                card.paste(fitted, (border, border), fitted)
+            else:
+                card = fitted
+
+        if layer.shadow and not is_cutout:
+            spad = max(8, int(20 * scale))
+            shadow = Image.new("RGBA", (card.width + 2 * spad, card.height + 2 * spad), (0, 0, 0, 0))
+            sdraw = ImageDraw.Draw(shadow)
+            off = max(2, int(6 * scale))
+            sdraw.rectangle(
+                [spad + off, spad + off, spad + card.width + off, spad + card.height + off],
+                fill=(0, 0, 0, 115),
+            )
+            shadow = shadow.filter(ImageFilter.GaussianBlur(radius=max(2.0, 8.0 * scale)))
+            shadow.paste(card, (spad, spad), card)
+            card = shadow
+
+        if abs(layer.rotation) > 0.1:
+            card = card.rotate(layer.rotation, resample=Image.Resampling.BICUBIC, expand=True)
+
+        dx = int(canvas_w * layer.x_rel - card.width / 2)
+        dy = int(canvas_h * layer.y_rel - card.height / 2)
+        return card, dx, dy
+
+    @staticmethod
+    def _composite_layer(
+        canvas: Image.Image,
+        overlay: Image.Image,
+        dest_x: int,
+        dest_y: int,
+        opacity: float,
+        blend_mode: str,
+    ) -> Image.Image:
+        # Place overlay onto full-size transparent canvas for safe clipping & blending
+        full_ov = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+        full_ov.paste(overlay, (dest_x, dest_y), overlay)
+
+        if opacity < 0.999:
+            alpha = full_ov.getchannel("A").point(lambda a: int(a * max(0.0, min(1.0, opacity))))
+            full_ov.putalpha(alpha)
+
+        if blend_mode == "normal":
+            return Image.alpha_composite(canvas, full_ov)
+
+        blended_rgb = _apply_blend(canvas.convert("RGB"), full_ov.convert("RGB"), blend_mode)
+        blended_rgba = blended_rgb.convert("RGBA")
+        blended_rgba.putalpha(full_ov.getchannel("A"))
+        return Image.alpha_composite(canvas, blended_rgba)

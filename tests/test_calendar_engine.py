@@ -105,3 +105,69 @@ def test_collage_engine_all_layouts_and_bg(tmp_path) -> None:
         )
         out = CollageEngine.render(sample_paths, cfg)
         assert len(out) > 2000
+
+
+def test_v050_textures_cutout_layers_and_registry(tmp_path) -> None:
+    from PIL import Image, ImageDraw
+
+    from kalenderdings.core.ai_providers.registry import (
+        create_provider_from_config,
+        provider_status_label,
+    )
+    from kalenderdings.core.renderer.cutout import magic_wand_cutout
+    from kalenderdings.core.renderer.layer_engine import Layer, LayerDocument, LayerEngine
+    from kalenderdings.core.renderer.textures import TEXTURE_PRESETS, generate_texture
+    from kalenderdings.core.settings_store import SettingsStore
+
+    # 1. Offline-Texturen
+    for key in TEXTURE_PRESETS:
+        tex = generate_texture(key, 320, 240, base_color="#161e2a")
+        assert tex.size == (320, 240)
+
+    # 2. Nativer Zauberstab-Freisteller (weißer Hintergrund, roter Kreis in der Mitte)
+    sample = tmp_path / "circle.png"
+    im = Image.new("RGB", (200, 200), (255, 255, 255))
+    ImageDraw.Draw(im).ellipse([50, 50, 150, 150], fill=(220, 40, 40))
+    im.save(sample)
+
+    cut = magic_wand_cutout(sample, tolerance=30, feather_px=1)
+    assert cut.mode == "RGBA"
+    assert cut.getpixel((5, 5))[3] == 0  # Ecke transparent
+    assert cut.getpixel((100, 100))[3] == 255  # Motiv deckend
+
+    # 3. LayerEngine mit Bild-Ebene, Text-Ebene, Mischmodus, Zuschnitt & Textur
+    cut_path = tmp_path / "circle_cut.png"
+    cut.save(cut_path)
+    doc = LayerDocument(width=800, height=600, bg_color="#161e2a", bg_texture="bokeh")
+    doc.layers.append(
+        Layer(
+            name="Kreis",
+            kind="image",
+            image_path=sample,
+            processed_path=cut_path,
+            opacity=0.9,
+            blend_mode="normal",
+            crop_box=(0.1, 0.1, 0.9, 0.9),
+            rotation=5.0,
+        )
+    )
+    doc.layers.append(
+        Layer(name="Titel", kind="text", text="Januar 2027", y_rel=0.88, blend_mode="screen")
+    )
+    LayerEngine.apply_layout_preset(doc, "polaroid")
+    jpg = LayerEngine.render_jpeg_bytes(doc, 600, 450)
+    assert len(jpg) > 2000
+
+    # 4. SettingsStore + Firefox-Stil KI-Registry inkl. Gemini & Custom-Anbieter
+    store = SettingsStore(tmp_path / "settings.json")
+    cfg = store.load()
+    ids = [p["id"] for p in cfg["ai_providers"]]
+    assert "pollinations" in ids
+    assert "gemini" in ids
+    assert "huggingface" in ids
+
+    gemini_cfg = next(p for p in cfg["ai_providers"] if p["id"] == "gemini")
+    assert "Key fehlt" in provider_status_label(gemini_cfg)
+    gemini_cfg["api_key"] = "AIza_dummy_test_key"
+    prov = create_provider_from_config(gemini_cfg)
+    assert prov.name == "gemini"
