@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+
 import requests
 
 from kalenderdings.core.ai_providers.base import AIImageProvider, ImageRequest, ImageResult
