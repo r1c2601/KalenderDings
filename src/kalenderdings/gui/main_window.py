@@ -34,6 +34,7 @@ from kalenderdings.core.renderer.pdf_engine import MONTH_SHORT_DE, PDFCalendarRe
 from kalenderdings.core.settings_store import SettingsStore
 from kalenderdings.core.template_manager import TemplateManager
 from kalenderdings.core.vacation_provider import VacationProvider
+from kalenderdings.gui.collage_dialog import CollageDialog
 from kalenderdings.gui.event_editor import EventEditorDialog
 from kalenderdings.gui.settings_dialog import SettingsDialog
 
@@ -348,6 +349,10 @@ class KalenderDingsApp(tk.Tk):
         ).pack(fill=tk.X, pady=(0, 6))
 
         ttk.Button(
+            right, text="Collage erstellen (2–6 Fotos)…", command=self._open_collage_dialog
+        ).pack(fill=tk.X, pady=(0, 6))
+
+        ttk.Button(
             right, text="Bild für diesen Monat entfernen", command=self._clear_month_image
         ).pack(fill=tk.X, pady=(0, 12))
 
@@ -628,6 +633,26 @@ class KalenderDingsApp(tk.Tk):
             self.month_images[month] = Path(path)
             self.var_status.set(f"Foto für {MONTH_SHORT_DE[month]} gesetzt.")
             self._refresh_preview()
+
+    def _open_collage_dialog(self) -> None:
+        month = self.var_month.get()
+        year = self.var_year.get()
+
+        def _on_apply(collage_path: Path) -> None:
+            self.month_images[month] = collage_path
+            self.var_status.set(f"Collage für {MONTH_SHORT_DE[month]} übernommen.")
+            self._refresh_preview()
+
+        CollageDialog(
+            self,
+            app_data_dir=self.app_data_dir,
+            settings_store=self.settings_store,
+            default_provider=self.var_provider.get(),
+            month_label=MONTH_SHORT_DE[month],
+            year=year,
+            month=month,
+            on_apply=_on_apply,
+        )
 
     def _clear_month_image(self) -> None:
         month = self.var_month.get()

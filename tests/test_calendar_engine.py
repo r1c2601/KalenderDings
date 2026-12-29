@@ -74,3 +74,34 @@ def test_full_pdf_render_with_matrix_and_events(tmp_path) -> None:
     )
     assert pdf_path.exists()
     assert pdf_path.stat().st_size > 10_000
+
+
+def test_collage_engine_all_layouts_and_bg(tmp_path) -> None:
+    from PIL import Image
+
+    from kalenderdings.core.renderer.collage_engine import (
+        COLLAGE_LAYOUTS,
+        CollageConfig,
+        CollageEngine,
+    )
+
+    sample_paths = []
+    colors = [(220, 60, 60), (60, 180, 90), (60, 110, 220), (220, 180, 50), (160, 70, 200), (80, 190, 190)]
+    for i, col in enumerate(colors):
+        p = tmp_path / f"img_{i}.jpg"
+        Image.new("RGB", (400, 300), col).save(p)
+        sample_paths.append(p)
+
+    bg_path = tmp_path / "bg.jpg"
+    Image.new("RGB", (600, 450), (240, 235, 225)).save(bg_path)
+
+    for layout_key in COLLAGE_LAYOUTS:
+        cfg = CollageConfig(
+            layout=layout_key,
+            width=800,
+            height=600,
+            bg_image_path=bg_path if layout_key == "polaroid" else None,
+            crop_focus="top",
+        )
+        out = CollageEngine.render(sample_paths, cfg)
+        assert len(out) > 2000
