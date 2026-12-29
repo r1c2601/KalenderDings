@@ -12,8 +12,8 @@ from kalenderdings.core.models import (
 from kalenderdings.core.template_manager import TemplateManager
 
 __all__ = [
-    "AIStyleConfig",
     "BUNDESLAENDER",
+    "AIStyleConfig",
     "CalendarEngine",
     "CalendarTemplate",
     "CalendarType",
