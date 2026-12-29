@@ -1,17 +1,19 @@
-# KalenderDings v0.6.0
+# KalenderDings v0.7.0
 
-Desktop-Kalendergenerator für **A4 bis A0** im ultrachicken Darkmode – jetzt mit **interaktivem Maus-Ebenen-Studio**, **Projekt-Speicherung pro Monat**, **echtem PDF-Deckblatt (14 Seiten)** und **Spalten-/Familienkalender-Layout**.
+Desktop-Kalendergenerator für **A4 bis A0** im ultrachicken Darkmode – mit **Photoshop-inspiriertem Ebenen-Studio**, zentralen **⚙-Einstellungen** (Firefox-Stil KI-Konfigurator), **14-Seiten-PDF** (Deckblatt + 12 Monate Grid/Spalten + 40°-Ferienmatrix) und 3-Spalten-Termineditor.
 
-## Neu in v0.6.0
-- **Interaktive Maus-Steuerung im Ebenen-Studio (`gui/studio/`):**
-  - Ebenen direkt auf der Vorschau anklicken (türkiser Auswahlrahmen) und per **Drag & Drop** verschieben (inkl. sanftem Einrasten in der Mitte).
-  - **Mausrad:** Größe stufenlos anpassen • **Shift + Mausrad:** Ebene drehen • **`Strg+Z`:** Rückgängig-Verlauf.
-  - Atomar aufgeteilt in `studio_window.py`, `canvas_view.py`, `layer_panel.py`, `bg_panel.py` und `crop_dialog.py`.
-- **Ebenen-Projekte bleiben bearbeitbar (`core/renderer/project_store.py`):**
-  - Beim Übernehmen wird neben dem druckfertigen JPG auch das komplette Ebenen-Projekt als JSON unter `%LOCALAPPDATA%\KalenderDings\projects\` gesichert und beim nächsten Öffnen exakt wiederhergestellt.
-- **PDF-Ausbau (bis zu 14 Seiten):**
-  - **Echtes Deckblatt (Seite 1):** Über `★ 00 DECKBLATT` im Hauptfenster mit eigenem Titel, Titelbild oder Collage gestaltbar.
-  - **Zweites PDF-Layout (`Spalten- / Familienkalender`):** 1..31 vertikal als übersichtliche Zeilen mit Wochenend-/Feiertagsfarben, eigenen Terminen und 3 freien Schreibspalten.
+## Neu in v0.7.0 – Photoshop-Look & Feel im Studio
+- **Schmale vertikale Photoshop-Toolbar links (`ps_toolbar.py`, 54 px):**
+  - Kein breiter Dateipicker mehr – maximaler Platz für die Arbeitsfläche!
+  - Werkzeuge mit Hover-Tooltips & echten Shortcuts: **`V`** Verschieben, **`O`** Fotos platzieren, **`C`** Zuschneiden, **`W`** Zauberstab, **`A`** Auto-Freistellen, **`T`** Text, **`I`** Pipette, **`↺`** Original.
+  - Unten klassische **Vordergrund- & Hintergrund-Farbfelder** (direkt anklickbar).
+- **Horizontale Photoshop-Optionsleiste oben (`ps_options_bar.py`):**
+  - Aktives Werkzeug-Badge, 1-Klick-Layout-Presets, Rahmen/Schatten/Polaroid, `↶ Strg+Z` und `⚙`.
+- **Rechtes Photoshop-Dock (`ps_right_dock.py`):**
+  - Oben kompakte Tabs (**Eigenschaften**, **Hintergrund/Texturen**, **KI-BG**).
+  - Unten das klassische **Ebenen-Panel** mit Mischmodus + Deckkraft-Regler direkt oben und Mini-Fussleiste (`+🖼`, `+T`, `👁`, `▲`, `▼`, `🗑`).
+- **Arbeitsfläche mit 4 Eckanfassern (`canvas_view.py`):**
+  - Dunkler Workspace, türkiser Auswahlrahmen mit 4 Eckanfassern, Drag & Drop, Mausrad-Größe & Shift+Rad-Drehung.
 
 ## Build als Windows-EXE
 1. Inhalt des Ordners `KalenderDings/` auf GitHub hochladen.

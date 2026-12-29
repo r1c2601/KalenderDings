@@ -234,4 +234,23 @@ def apply_ultrachic_theme(root: tk.Misc) -> ttk.Style:
     )
     style.map("Treeview", background=[("selected", "#143336")], foreground=[("selected", "#ffffff")])
 
+    style.configure(
+        "TNotebook",
+        background=PALETTE["bg_root"],
+        bordercolor=PALETTE["border"],
+        tabmargins=(2, 4, 2, 0),
+    )
+    style.configure(
+        "TNotebook.Tab",
+        background=PALETTE["bg_sidebar"],
+        foreground=PALETTE["fg_secondary"],
+        padding=(10, 5),
+        font=("Segoe UI", 8, "bold"),
+    )
+    style.map(
+        "TNotebook.Tab",
+        background=[("selected", PALETTE["bg_card"]), ("active", PALETTE["bg_hover"])],
+        foreground=[("selected", PALETTE["teal_bright"]), ("active", PALETTE["fg_primary"])],
+    )
+
     return style

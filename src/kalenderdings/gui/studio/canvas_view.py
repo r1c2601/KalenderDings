@@ -25,7 +25,7 @@ class StudioCanvasView(ttk.LabelFrame):
     ) -> None:
         super().__init__(
             parent,
-            text="Live-Vorschau (Maus: Ziehen = Verschieben • Rad = Größe • Shift+Rad = Drehen)",
+            text="Arbeitsfläche (Ziehen = Verschieben • Mausrad = Größe • Shift+Rad = Drehen)",
             padding=8,
         )
         self.get_doc = get_doc
@@ -212,5 +212,17 @@ class StudioCanvasView(ttk.LabelFrame):
                         width=2,
                         dash=(6, 3),
                     )
+                    # Photoshop-Eckanfasser (4 Corner Handles)
+                    hs = 4
+                    for hx, hy in ((px0, py0), (px1, py0), (px0, py1), (px1, py1)):
+                        self.canvas.create_rectangle(
+                            hx - hs,
+                            hy - hs,
+                            hx + hs,
+                            hy + hs,
+                            fill=PALETTE["teal_bright"],
+                            outline="#061316",
+                            width=1,
+                        )
         except Exception as exc:
             self.canvas.create_text(cw / 2, ch / 2, text=str(exc), fill="#f87171")
