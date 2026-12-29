@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kalenderdings"
+version = "0.2.0"
+description = "Kalendergenerator für A4-A0 mit Vorlagen, 3-Spalten-Terminen, 40°-Ferienmatrix, PDF-Export und KI-Anbindung"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "requests>=2.31",
+    "Pillow>=10.0",
+]
+
+[project.optional-dependencies]
+pdf = [
+    "reportlab>=4.0",
+]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+    "reportlab>=4.0",
+]
+
+[project.scripts]
+kalenderdings = "kalenderdings.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+kalenderdings = ["config/*.json", "data/templates/*.json", "data/events/*.json"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"

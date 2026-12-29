@@ -1,0 +1,21 @@
+{
+  "name": "Familie Beispiel",
+  "events": [
+    {
+      "name": "Oma Erna",
+      "event_title": "Geburtstag",
+      "day": 14,
+      "month": 5,
+      "year": null,
+      "recurring": true
+    },
+    {
+      "name": null,
+      "event_title": "TÜV fällig",
+      "day": 20,
+      "month": 9,
+      "year": 2027,
+      "recurring": false
+    }
+  ]
+}

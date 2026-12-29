@@ -1,0 +1,10 @@
+{
+  "output_dir": "output",
+  "default_provider": "pollinations",
+  "providers": {
+    "openai_api_key": "",
+    "fal_api_key": "",
+    "comfyui_url": "http://127.0.0.1:8188"
+  },
+  "school_holidays_cache_ttl_days": 30
+}
