@@ -8,6 +8,11 @@ on:
         required: false
         default: false
         type: boolean
+      include_local_rembg:
+        description: "Lokale Offline-KI zum Freistellen (rembg) einbauen (EXE wird ~250 MB größer)"
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   build-windows-exe:
@@ -27,6 +32,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[pdf,dev]"
           pip install pyinstaller
+
+      - name: Optional lokales rembg installieren
+        if: ${{ inputs.include_local_rembg == true }}
+        run: |
+          pip install rembg onnxruntime
 
       - name: Tests ausführen
         run: pytest
