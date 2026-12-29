@@ -6,10 +6,16 @@ from dataclasses import dataclass
 from kalenderdings.core.models import AIStyleConfig, Orientation, PaperFormat
 
 STYLE_PRESETS: dict[str, str] = {
-    "fotorealistisch": "photorealistic editorial landscape photography, crisp natural lighting, 35mm lens",
-    "aquarell": "delicate watercolor painting on cold-press paper, soft pigment blooms, clean edges",
+    "fotorealistisch": (
+        "photorealistic editorial landscape photography, crisp natural lighting, 35mm lens"
+    ),
+    "aquarell": (
+        "delicate watercolor painting on cold-press paper, soft pigment blooms, clean edges"
+    ),
     "oelgemaelde": "classical oil painting, visible brushwork, rich depth, museum lighting",
-    "illustration": "modern vector-inspired editorial illustration, balanced negative space, refined palette",
+    "illustration": (
+        "modern vector-inspired editorial illustration, balanced negative space, refined palette"
+    ),
     "drohne": "aerial drone landscape photography, high clarity, natural horizons",
 }
 

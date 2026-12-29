@@ -12,7 +12,11 @@ class PollinationsProvider(AIImageProvider):
 
     name = "pollinations"
 
-    def __init__(self, base_url: str = "https://image.pollinations.ai/prompt", timeout: int = 60) -> None:
+    def __init__(
+        self,
+        base_url: str = "https://image.pollinations.ai/prompt",
+        timeout: int = 60,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
 

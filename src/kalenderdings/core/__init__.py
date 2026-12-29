@@ -8,8 +8,10 @@ from kalenderdings.core.models import (
     DayEntry,
     Orientation,
     PaperFormat,
+    VacationPeriod,
 )
 from kalenderdings.core.template_manager import TemplateManager
+from kalenderdings.core.vacation_provider import VacationProvider
 
 __all__ = [
     "BUNDESLAENDER",
@@ -23,4 +25,6 @@ __all__ = [
     "Orientation",
     "PaperFormat",
     "TemplateManager",
+    "VacationPeriod",
+    "VacationProvider",
 ]

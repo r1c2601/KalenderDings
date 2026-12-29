@@ -2,8 +2,10 @@ from datetime import date
 
 from kalenderdings.core.calendar_engine import CalendarEngine
 from kalenderdings.core.models import CalendarTemplate, CustomEvent, PaperFormat, VacationPeriod
+from kalenderdings.core.renderer.pdf_engine import PDFCalendarRenderer
 from kalenderdings.core.renderer.vacation_matrix import build_vacation_matrix
 from kalenderdings.core.template_manager import TemplateManager
+from kalenderdings.core.vacation_provider import VacationProvider
 
 
 def test_custom_event_formatting_and_matching() -> None:
@@ -47,5 +49,28 @@ def test_vacation_matrix_40deg_structure() -> None:
     ]
     matrix = build_vacation_matrix(2027, periods, rotation_deg=40.0)
     assert len(matrix) == 16
-    assert matrix["SN"][6].vacation_names == ["Sommerferien"]  # Juli
-    assert matrix["SN"][7].vacation_names == ["Sommerferien"]  # August
+    assert matrix["SN"][6].vacation_names == ["Sommerferien"]
+    assert matrix["SN"][7].vacation_names == ["Sommerferien"]
+
+
+def test_full_pdf_render_with_matrix_and_events(tmp_path) -> None:
+    tpl = CalendarTemplate(name="Test A3", paper_format=PaperFormat.A3, primary_state="SN")
+    events = [
+        CustomEvent(name="Oma Erna", event_title="Geburtstag", day=14, month=5),
+        CustomEvent(
+            name=None, event_title="TÜV fällig", day=20, month=9, year=2027, recurring=False
+        ),
+    ]
+    vacations = VacationProvider(tmp_path / "cache").get_vacations(2027, allow_online=False)
+    assert len(vacations) > 10
+
+    engine = CalendarEngine()
+    year_data = engine.build_year(
+        2027, tpl, custom_events=events, vacations=vacations, compact_events=True
+    )
+    pdf_path = tmp_path / "kalender_2027_test.pdf"
+    PDFCalendarRenderer().render_year_pdf(
+        2027, tpl, year_data, pdf_path, vacations=vacations
+    )
+    assert pdf_path.exists()
+    assert pdf_path.stat().st_size > 10_000

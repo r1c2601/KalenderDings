@@ -15,9 +15,8 @@ class ComfyUIProvider(AIImageProvider):
         self.timeout = timeout
 
     def generate(self, request: ImageRequest) -> ImageResult:
-        # Erwartet einen einfachen Proxy/Endpoint oder prüft Erreichbarkeit sauber.
         resp = requests.get(f"{self.base_url}/system_stats", timeout=min(self.timeout, 10))
         resp.raise_for_status()
         raise NotImplementedError(
-            "ComfyUI Workflow-ID/JSON muss projektspezifisch hinterlegt werden (Server erreichbar)."
+            "ComfyUI-Server ist erreichbar. Bitte Workflow-JSON für die Generierung hinterlegen."
         )

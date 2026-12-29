@@ -1,0 +1,22 @@
+{
+  "name": "Werkstatt A3 SN",
+  "calendar_type": "spiral_single",
+  "paper_format": "A3",
+  "orientation": "portrait",
+  "duplex": false,
+  "bleed_mm": 3.0,
+  "theme": "classic_light",
+  "primary_state": "SN",
+  "show_holidays": true,
+  "show_school_holidays": true,
+  "vacation_matrix_back_cover": true,
+  "vacation_matrix_rotation_deg": 40.0,
+  "events_file": "familie_beispiel",
+  "ai_style": {
+    "provider": "pollinations",
+    "style_preset": "fotorealistisch",
+    "base_prompt": "Landschaftsaufnahme im Erzgebirge, warmes Licht, ruhiger Himmel oben",
+    "negative_prompt": "text, watermark, border, spiral binding, cropped edges",
+    "aspect_lock": true
+  }
+}

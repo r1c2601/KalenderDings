@@ -99,7 +99,7 @@ class CalendarTemplate:
     orientation: Orientation = Orientation.PORTRAIT
     duplex: bool = False
     bleed_mm: float = 3.0
-    theme: str = "dark_slate"
+    theme: str = "classic_light"
     primary_state: str = "SN"
     show_holidays: bool = True
     show_school_holidays: bool = True
@@ -137,12 +137,14 @@ class CalendarTemplate:
         ai_data = data.get("ai_style", {})
         return cls(
             name=data["name"],
-            calendar_type=CalendarType(data.get("calendar_type", CalendarType.SPIRAL_SINGLE.value)),
+            calendar_type=CalendarType(
+                data.get("calendar_type", CalendarType.SPIRAL_SINGLE.value)
+            ),
             paper_format=PaperFormat(data.get("paper_format", PaperFormat.A3.value)),
             orientation=Orientation(data.get("orientation", Orientation.PORTRAIT.value)),
             duplex=bool(data.get("duplex", False)),
             bleed_mm=float(data.get("bleed_mm", 3.0)),
-            theme=data.get("theme", "dark_slate"),
+            theme=data.get("theme", "classic_light"),
             primary_state=data.get("primary_state", "SN"),
             show_holidays=bool(data.get("show_holidays", True)),
             show_school_holidays=bool(data.get("show_school_holidays", True)),

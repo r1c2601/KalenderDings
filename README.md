@@ -1,19 +1,16 @@
-# KalenderDings
+# KalenderDings v0.3.0
 
-Kalendergenerator für **A4 bis A0** (Hoch- und Querformat, ein-/zweiseitig, Spiralbindung, Beschnittzugabe) als sauberes Python-Repository.
+Desktop-Kalendergenerator für **A4 bis A0** (Hoch- und Querformat, ein-/zweiseitig, Spiralbindung, Beschnittzugabe) – direkt als Windows-EXE über GitHub Actions baubar.
 
 ## Features
-- **Formate:** A4, A3, A2, A1, A0 (A5 bewusst ausgeschlossen).
-- **Vorlagen & Terminlisten:** Wiederverwendbare JSON-Vorlagen (`TemplateManager`) und 3-Spalten-Termine (`Name` optional, `Ereignis`, `Datum`, jährlich wiederkehrend).
-- **Feiertage & Ferien-Matrix:** Bundesweite und bundeslandspezifische Feiertage (inkl. Buß- und Bettag in SN) sowie Datenmodell & Renderer für die **40°-Ferienmatrix** auf der Innenseite des hinteren Deckblatts.
-- **KI-Bildgenerierung (BYOK + Frei):** Modularer Provider-Layer mit `Pollinations` (ohne Key), `OpenAI (DALL-E 3)`, `fal.ai (Flux)` und lokalem `ComfyUI / WebUI`, plus **Prompt-Builder** mit Safe-Zones & Stil-Konsistenz.
-- **Export:** Print-Ready PDF (mit `reportlab`, inkl. Beschnitt & Schnittmarken) und Bild-Compositing/Vorschau (mit `Pillow`).
+- **Desktop-GUI beim Doppelklick:** Modernes dunkles Layout mit Konfiguration links, Live-Vorschau in der Mitte und KI-Bildassistent rechts.
+- **Druckfertiges PDF-Layout:** Echtes Monats-Grid (Mo–So + KW), Wochenend- & Feiertags-Hervorhebung, Bildbereich mit Spiral-Sicherheitszone, Beschnittzugabe & Schnittmarken, Notizbereich und eigene Termine.
+- **40°-Schulferien-Matrix (Rückseite):** Alle 16 Bundesländer vertikal, 12 Monate horizontal mit um 40° geneigten Spaltenköpfen, farbcodierten Ferienblöcken und Legende.
+- **Eigene Termine (3-Spalten-Editor):** `Name` (optional), `Ereignis` (Pflicht), `Datum` (Tag, Monat, optional jährlich wiederkehrend) – dauerhaft gespeichert in `%LOCALAPPDATA%\KalenderDings`.
+- **Vorlagen-Manager:** Komplette Kalender-Konfigurationen speichern, laden und für Folgejahre wiederverwenden.
+- **KI-Bildgenerierung (Frei + BYOK):** Pollinations.ai (kostenlos ohne Key), OpenAI, fal.ai/Flux, lokales ComfyUI sowie Laden eigener Fotos pro Monat.
 
-## Installation & Nutzung
-```bash
-python -m venv .venv
-source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -e ".[pdf,dev]"
-pytest
-kalenderdings --help
-```
+## Build als Windows-EXE
+1. Inhalt des Ordners `KalenderDings/` auf GitHub hochladen.
+2. Unter **Actions → Build KalenderDings EXE → Run workflow** starten.
+3. Das Artefakt `KalenderDings-Windows-EXE` herunterladen und `KalenderDings.exe` per Doppelklick starten.

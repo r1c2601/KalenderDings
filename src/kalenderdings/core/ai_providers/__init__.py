@@ -1,4 +1,6 @@
 from kalenderdings.core.ai_providers.base import (
+    ASPECT_DIMENSIONS,
+    STYLE_PRESETS,
     AIImageProvider,
     ImageRequest,
     ImageResult,
@@ -10,6 +12,8 @@ from kalenderdings.core.ai_providers.openai_dalle import OpenAIDalleProvider
 from kalenderdings.core.ai_providers.pollinations import PollinationsProvider
 
 __all__ = [
+    "ASPECT_DIMENSIONS",
+    "STYLE_PRESETS",
     "AIImageProvider",
     "ComfyUIProvider",
     "FalFluxProvider",

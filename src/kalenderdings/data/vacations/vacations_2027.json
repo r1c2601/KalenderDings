@@ -1,0 +1,488 @@
+[
+  {
+    "state": "BW",
+    "name": "Osterferien",
+    "start": "2027-03-30",
+    "end": "2027-04-03"
+  },
+  {
+    "state": "BW",
+    "name": "Pfingstferien",
+    "start": "2027-05-18",
+    "end": "2027-05-29"
+  },
+  {
+    "state": "BW",
+    "name": "Sommerferien",
+    "start": "2027-07-29",
+    "end": "2027-09-11"
+  },
+  {
+    "state": "BW",
+    "name": "Herbstferien",
+    "start": "2027-11-02",
+    "end": "2027-11-06"
+  },
+  {
+    "state": "BW",
+    "name": "Weihnachtsferien",
+    "start": "2027-12-23",
+    "end": "2027-12-31"
+  },
+  {
+    "state": "BY",
+    "name": "Winterferien",
+    "start": "2027-02-08",
+    "end": "2027-02-12"
+  },
+  {
+    "state": "BY",
+    "name": "Osterferien",
+    "start": "2027-03-22",
+    "end": "2027-04-02"
+  },
+  {
+    "state": "BY",
+    "name": "Pfingstferien",
+    "start": "2027-05-18",
+    "end": "2027-05-28"
+  },
+  {
+    "state": "BY",
+    "name": "Sommerferien",
+    "start": "2027-08-02",
+    "end": "2027-09-13"
+  },
+  {
+    "state": "BY",
+    "name": "Herbstferien",
+    "start": "2027-11-02",
+    "end": "2027-11-05"
+  },
+  {
+    "state": "BY",
+    "name": "Weihnachtsferien",
+    "start": "2027-12-24",
+    "end": "2027-12-31"
+  },
+  {
+    "state": "BE",
+    "name": "Winterferien",
+    "start": "2027-02-01",
+    "end": "2027-02-06"
+  },
+  {
+    "state": "BE",
+    "name": "Osterferien",
+    "start": "2027-03-22",
+    "end": "2027-04-02"
+  },
+  {
+    "state": "BE",
+    "name": "Sommerferien",
+    "start": "2027-07-01",
+    "end": "2027-08-14"
+  },
+  {
+    "state": "BE",
+    "name": "Herbstferien",
+    "start": "2027-10-11",
+    "end": "2027-10-23"
+  },
+  {
+    "state": "BE",
+    "name": "Weihnachtsferien",
+    "start": "2027-12-23",
+    "end": "2027-12-31"
+  },
+  {
+    "state": "BB",
+    "name": "Winterferien",
+    "start": "2027-02-01",
+    "end": "2027-02-06"
+  },
+  {
+    "state": "BB",
+    "name": "Osterferien",
+    "start": "2027-03-22",
+    "end": "2027-04-02"
+  },
+  {
+    "state": "BB",
+    "name": "Sommerferien",
+    "start": "2027-07-01",
+    "end": "2027-08-14"
+  },
+  {
+    "state": "BB",
+    "name": "Herbstferien",
+    "start": "2027-10-11",
+    "end": "2027-10-23"
+  },
+  {
+    "state": "BB",
+    "name": "Weihnachtsferien",
+    "start": "2027-12-23",
+    "end": "2027-12-31"
+  },
+  {
+    "state": "HB",
+    "name": "Winterferien",
+    "start": "2027-02-01",
+    "end": "2027-02-02"
+  },
+  {
+    "state": "HB",
+    "name": "Osterferien",
+    "start": "2027-03-22",
+    "end": "2027-04-03"
+  },
+  {
+    "state": "HB",
+    "name": "Sommerferien",
+    "start": "2027-07-08",
+    "end": "2027-08-18"
+  },
+  {
+    "state": "HB",
+    "name": "Herbstferien",
+    "start": "2027-10-18",
+    "end": "2027-10-30"
+  },
+  {
+    "state": "HB",
+    "name": "Weihnachtsferien",
+    "start": "2027-12-23",
+    "end": "2027-12-31"
+  },
+  {
+    "state": "HH",
+    "name": "Winterferien",
+    "start": "2027-01-29",
+    "end": "2027-01-29"
+  },
+  {
+    "state": "HH",
+    "name": "Osterferien",
+    "start": "2027-03-01",
+    "end": "2027-03-12"
+  },
+  {
+    "state": "HH",
+    "name": "Pfingstferien",
+    "start": "2027-05-18",
+    "end": "2027-05-21"
+  },
+  {
+    "state": "HH",
+    "name": "Sommerferien",
+    "start": "2027-07-01",
+    "end": "2027-08-11"
+  },
+  {
+    "state": "HH",
+    "name": "Herbstferien",
+    "start": "2027-10-11",
+    "end": "2027-10-22"
+  },
+  {
+    "state": "HH",
+    "name": "Weihnachtsferien",
+    "start": "2027-12-20",
+    "end": "2027-12-31"
+  },
+  {
+    "state": "HE",
+    "name": "Osterferien",
+    "start": "2027-03-22",
+    "end": "2027-04-02"
+  },
+  {
+    "state": "HE",
+    "name": "Sommerferien",
+    "start": "2027-06-28",
+    "end": "2027-08-06"
+  },
+  {
+    "state": "HE",
+    "name": "Herbstferien",
+    "start": "2027-10-04",
+    "end": "2027-10-16"
+  },
+  {
+    "state": "HE",
+    "name": "Weihnachtsferien",
+    "start": "2027-12-23",
+    "end": "2027-12-31"
+  },
+  {
+    "state": "MV",
+    "name": "Winterferien",
+    "start": "2027-02-08",
+    "end": "2027-02-19"
+  },
+  {
+    "state": "MV",
+    "name": "Osterferien",
+    "start": "2027-03-22",
+    "end": "2027-03-31"
+  },
+  {
+    "state": "MV",
+    "name": "Pfingstferien",
+    "start": "2027-05-14",
+    "end": "2027-05-18"
+  },
+  {
+    "state": "MV",
+    "name": "Sommerferien",
+    "start": "2027-07-05",
+    "end": "2027-08-14"
+  },
+  {
+    "state": "MV",
+    "name": "Herbstferien",
+    "start": "2027-10-18",
+    "end": "2027-10-23"
+  },
+  {
+    "state": "MV",
+    "name": "Weihnachtsferien",
+    "start": "2027-12-20",
+    "end": "2027-12-31"
+  },
+  {
+    "state": "NI",
+    "name": "Winterferien",
+    "start": "2027-02-01",
+    "end": "2027-02-02"
+  },
+  {
+    "state": "NI",
+    "name": "Osterferien",
+    "start": "2027-03-22",
+    "end": "2027-04-03"
+  },
+  {
+    "state": "NI",
+    "name": "Sommerferien",
+    "start": "2027-07-08",
+    "end": "2027-08-18"
+  },
+  {
+    "state": "NI",
+    "name": "Herbstferien",
+    "start": "2027-10-16",
+    "end": "2027-10-30"
+  },
+  {
+    "state": "NI",
+    "name": "Weihnachtsferien",
+    "start": "2027-12-23",
+    "end": "2027-12-31"
+  },
+  {
+    "state": "NW",
+    "name": "Osterferien",
+    "start": "2027-03-22",
+    "end": "2027-04-03"
+  },
+  {
+    "state": "NW",
+    "name": "Pfingstferien",
+    "start": "2027-05-18",
+    "end": "2027-05-18"
+  },
+  {
+    "state": "NW",
+    "name": "Sommerferien",
+    "start": "2027-07-19",
+    "end": "2027-08-31"
+  },
+  {
+    "state": "NW",
+    "name": "Herbstferien",
+    "start": "2027-10-11",
+    "end": "2027-10-23"
+  },
+  {
+    "state": "NW",
+    "name": "Weihnachtsferien",
+    "start": "2027-12-24",
+    "end": "2027-12-31"
+  },
+  {
+    "state": "RP",
+    "name": "Osterferien",
+    "start": "2027-03-22",
+    "end": "2027-04-02"
+  },
+  {
+    "state": "RP",
+    "name": "Sommerferien",
+    "start": "2027-06-28",
+    "end": "2027-08-06"
+  },
+  {
+    "state": "RP",
+    "name": "Herbstferien",
+    "start": "2027-10-04",
+    "end": "2027-10-15"
+  },
+  {
+    "state": "RP",
+    "name": "Weihnachtsferien",
+    "start": "2027-12-23",
+    "end": "2027-12-31"
+  },
+  {
+    "state": "SL",
+    "name": "Winterferien",
+    "start": "2027-02-08",
+    "end": "2027-02-12"
+  },
+  {
+    "state": "SL",
+    "name": "Osterferien",
+    "start": "2027-03-22",
+    "end": "2027-04-02"
+  },
+  {
+    "state": "SL",
+    "name": "Sommerferien",
+    "start": "2027-06-28",
+    "end": "2027-08-06"
+  },
+  {
+    "state": "SL",
+    "name": "Herbstferien",
+    "start": "2027-10-04",
+    "end": "2027-10-15"
+  },
+  {
+    "state": "SL",
+    "name": "Weihnachtsferien",
+    "start": "2027-12-20",
+    "end": "2027-12-31"
+  },
+  {
+    "state": "SN",
+    "name": "Winterferien",
+    "start": "2027-02-08",
+    "end": "2027-02-19"
+  },
+  {
+    "state": "SN",
+    "name": "Osterferien",
+    "start": "2027-03-26",
+    "end": "2027-04-03"
+  },
+  {
+    "state": "SN",
+    "name": "Sommerferien",
+    "start": "2027-07-12",
+    "end": "2027-08-20"
+  },
+  {
+    "state": "SN",
+    "name": "Herbstferien",
+    "start": "2027-10-11",
+    "end": "2027-10-23"
+  },
+  {
+    "state": "SN",
+    "name": "Weihnachtsferien",
+    "start": "2027-12-23",
+    "end": "2027-12-31"
+  },
+  {
+    "state": "ST",
+    "name": "Winterferien",
+    "start": "2027-02-01",
+    "end": "2027-02-06"
+  },
+  {
+    "state": "ST",
+    "name": "Osterferien",
+    "start": "2027-03-22",
+    "end": "2027-03-27"
+  },
+  {
+    "state": "ST",
+    "name": "Pfingstferien",
+    "start": "2027-05-15",
+    "end": "2027-05-22"
+  },
+  {
+    "state": "ST",
+    "name": "Sommerferien",
+    "start": "2027-07-10",
+    "end": "2027-08-20"
+  },
+  {
+    "state": "ST",
+    "name": "Herbstferien",
+    "start": "2027-10-18",
+    "end": "2027-10-23"
+  },
+  {
+    "state": "ST",
+    "name": "Weihnachtsferien",
+    "start": "2027-12-20",
+    "end": "2027-12-31"
+  },
+  {
+    "state": "SH",
+    "name": "Osterferien",
+    "start": "2027-03-30",
+    "end": "2027-04-10"
+  },
+  {
+    "state": "SH",
+    "name": "Sommerferien",
+    "start": "2027-07-03",
+    "end": "2027-08-14"
+  },
+  {
+    "state": "SH",
+    "name": "Herbstferien",
+    "start": "2027-10-11",
+    "end": "2027-10-23"
+  },
+  {
+    "state": "SH",
+    "name": "Weihnachtsferien",
+    "start": "2027-12-23",
+    "end": "2027-12-31"
+  },
+  {
+    "state": "TH",
+    "name": "Winterferien",
+    "start": "2027-02-01",
+    "end": "2027-02-06"
+  },
+  {
+    "state": "TH",
+    "name": "Osterferien",
+    "start": "2027-03-22",
+    "end": "2027-04-03"
+  },
+  {
+    "state": "TH",
+    "name": "Sommerferien",
+    "start": "2027-07-10",
+    "end": "2027-08-20"
+  },
+  {
+    "state": "TH",
+    "name": "Herbstferien",
+    "start": "2027-10-09",
+    "end": "2027-10-23"
+  },
+  {
+    "state": "TH",
+    "name": "Weihnachtsferien",
+    "start": "2027-12-23",
+    "end": "2027-12-31"
+  }
+]

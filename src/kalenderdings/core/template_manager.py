@@ -36,6 +36,10 @@ class TemplateManager:
     def list_templates(self) -> list[str]:
         return sorted(p.stem for p in self.templates_dir.glob("*.json"))
 
+    def delete_template(self, filename: str) -> None:
+        path = self._resolve_json_path(self.templates_dir, filename)
+        path.unlink(missing_ok=True)
+
     def save_events(self, events: list[CustomEvent], list_name: str) -> Path:
         stem = _slugify(list_name)
         target = self.events_dir / f"{stem}.json"
