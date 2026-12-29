@@ -36,7 +36,7 @@ MONTH_NAMES_DE = (
 )
 
 MONTH_SHORT_DE = (
-    "",
+    "Deckblatt",
     "Januar",
     "Februar",
     "März",
@@ -55,7 +55,7 @@ WEEKDAYS_DE = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
 
 
 class PDFCalendarRenderer:
-    """Erzeugt druckfertige PDFs mit echtem Monats-Grid, Beschnittmarken und 40°-Ferienmatrix."""
+    """Erzeugt druckfertige PDFs: optionales Deckblatt, 12 Monate (Grid oder Spalten) + 40°-Ferienmatrix."""
 
     def __init__(self, formats_path: Path | None = None) -> None:
         if formats_path is None:
@@ -89,26 +89,55 @@ class PDFCalendarRenderer:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         width_pt, height_pt = self.page_size_pt(template)
         bleed_pt = template.bleed_mm * MM_TO_PT
+        images = month_images or {}
 
         c = canvas.Canvas(str(output_path), pagesize=(width_pt, height_pt))
         c.setTitle(f"{template.name} ({year})")
         c.setAuthor("KalenderDings")
 
-        for month in range(1, 13):
-            entries = months_data.get(month, [])
-            self._draw_month_page(
+        # Seite 1 (optional): Echtes Deckblatt (month_images[0])
+        if template.include_cover_page:
+            self._draw_cover_page(
                 c=c,
                 year=year,
-                month=month,
                 template=template,
-                entries=entries,
                 width_pt=width_pt,
                 height_pt=height_pt,
                 bleed_pt=bleed_pt,
-                image_path=(month_images or {}).get(month),
+                image_path=images.get(0),
             )
             c.showPage()
 
+        # Seiten 2..13 (oder 1..12): 12 Monate
+        for month in range(1, 13):
+            entries = months_data.get(month, [])
+            if template.layout_style == "columns":
+                self._draw_month_columns_page(
+                    c=c,
+                    year=year,
+                    month=month,
+                    template=template,
+                    entries=entries,
+                    width_pt=width_pt,
+                    height_pt=height_pt,
+                    bleed_pt=bleed_pt,
+                    image_path=images.get(month),
+                )
+            else:
+                self._draw_month_page(
+                    c=c,
+                    year=year,
+                    month=month,
+                    template=template,
+                    entries=entries,
+                    width_pt=width_pt,
+                    height_pt=height_pt,
+                    bleed_pt=bleed_pt,
+                    image_path=images.get(month),
+                )
+            c.showPage()
+
+        # Letzte Seite (optional): 40°-Schulferien-Matrix
         if template.vacation_matrix_back_cover:
             self._draw_vacation_matrix_page(
                 c=c,
@@ -149,6 +178,227 @@ class PDFCalendarRenderer:
             c.line(x, y, x + dx, y)
             c.line(x, y, x, y + dy)
         c.restoreState()
+
+    def _draw_cover_page(
+        self,
+        c,
+        year: int,
+        template: CalendarTemplate,
+        width_pt: float,
+        height_pt: float,
+        bleed_pt: float,
+        image_path: Path | None,
+    ) -> None:
+        scale = min(width_pt, height_pt) / (297.0 * MM_TO_PT)
+        is_dark = template.theme == "dark_slate"
+
+        c.setFillColorRGB(*(0.10, 0.13, 0.18) if is_dark else (0.99, 0.99, 1.0))
+        c.rect(0, 0, width_pt, height_pt, stroke=0, fill=1)
+        self._draw_crop_marks(c, width_pt, height_pt, bleed_pt)
+
+        margin = bleed_pt + 28.0 * scale
+        spiral_pad = 18.0 * scale if "spiral" in template.calendar_type.value else 0.0
+        content_w = width_pt - 2 * margin
+        content_top = height_pt - margin - spiral_pad
+
+        # Großes Titelbild (ca. 64% der Höhe)
+        img_h = (content_top - margin) * 0.65
+        img_y = content_top - img_h
+
+        if image_path and image_path.exists():
+            c.drawImage(
+                str(image_path),
+                margin,
+                img_y,
+                width=content_w,
+                height=img_h,
+                preserveAspectRatio=True,
+                anchor="c",
+            )
+        else:
+            c.saveState()
+            c.setFillColorRGB(*(0.15, 0.19, 0.25) if is_dark else (0.94, 0.95, 0.97))
+            c.setStrokeColorRGB(*(0.26, 0.34, 0.42) if is_dark else (0.80, 0.83, 0.88))
+            c.setLineWidth(1.0 * scale)
+            c.rect(margin, img_y, content_w, img_h, stroke=1, fill=1)
+            c.setFillColorRGB(0.55, 0.60, 0.68)
+            c.setFont("Helvetica", max(10.0, 12.0 * scale))
+            c.drawCentredString(
+                width_pt / 2,
+                img_y + img_h / 2,
+                f"Titelbild / Collage – Deckblatt {year}",
+            )
+            c.restoreState()
+
+        # Akzentlinie unter dem Bild
+        accent_y = img_y - 24.0 * scale
+        c.setStrokeColorRGB(0.08, 0.72, 0.65)
+        c.setLineWidth(2.2 * scale)
+        c.line(width_pt * 0.35, accent_y, width_pt * 0.65, accent_y)
+
+        # Große Jahreszahl & Titel
+        title = template.cover_title.strip() or template.name.strip() or f"Jahreskalender {year}"
+        subtitle = (
+            template.cover_subtitle.strip()
+            or f"Feiertage & Schulferien • {BUNDESLAENDER.get(template.primary_state.upper(), template.primary_state)}"
+        )
+
+        c.setFillColorRGB(*(0.96, 0.98, 1.0) if is_dark else (0.12, 0.16, 0.22))
+        c.setFont("Helvetica-Bold", max(28.0, 44.0 * scale))
+        c.drawCentredString(width_pt / 2, accent_y - 52.0 * scale, str(year))
+
+        c.setFont("Helvetica-Bold", max(16.0, 22.0 * scale))
+        c.drawCentredString(width_pt / 2, accent_y - 84.0 * scale, title)
+
+        c.setFillColorRGB(*(0.62, 0.70, 0.78) if is_dark else (0.42, 0.48, 0.56))
+        c.setFont("Helvetica", max(10.0, 12.0 * scale))
+        c.drawCentredString(width_pt / 2, accent_y - 108.0 * scale, subtitle)
+
+    def _draw_month_columns_page(
+        self,
+        c,
+        year: int,
+        month: int,
+        template: CalendarTemplate,
+        entries: list[DayEntry],
+        width_pt: float,
+        height_pt: float,
+        bleed_pt: float,
+        image_path: Path | None,
+    ) -> None:
+        """Zweites PDF-Layout: Spalten-/Familienkalender (1..31 vertikal + 3 Schreibspalten)."""
+        scale = min(width_pt, height_pt) / (297.0 * MM_TO_PT)
+        is_dark = template.theme == "dark_slate"
+
+        c.setFillColorRGB(*(0.11, 0.14, 0.18) if is_dark else (1.0, 1.0, 1.0))
+        c.rect(0, 0, width_pt, height_pt, stroke=0, fill=1)
+        self._draw_crop_marks(c, width_pt, height_pt, bleed_pt)
+
+        margin = bleed_pt + 20.0 * scale
+        spiral_pad = 16.0 * scale if "spiral" in template.calendar_type.value else 0.0
+        content_w = width_pt - 2 * margin
+        content_top = height_pt - margin - spiral_pad
+
+        # Kompakteres Bild oben (30%), damit 31 Tageszeilen bequem Platz haben
+        img_h = (content_top - margin) * 0.30
+        img_y = content_top - img_h
+
+        if image_path and image_path.exists():
+            c.drawImage(
+                str(image_path),
+                margin,
+                img_y,
+                width=content_w,
+                height=img_h,
+                preserveAspectRatio=True,
+                anchor="c",
+            )
+        else:
+            c.saveState()
+            c.setFillColorRGB(*(0.16, 0.20, 0.25) if is_dark else (0.95, 0.96, 0.98))
+            c.setStrokeColorRGB(*(0.32, 0.38, 0.46) if is_dark else (0.80, 0.83, 0.88))
+            c.rect(margin, img_y, content_w, img_h, stroke=1, fill=1)
+            c.setFillColorRGB(0.55, 0.59, 0.65)
+            c.setFont("Helvetica", max(9.0, 11.0 * scale))
+            c.drawCentredString(
+                margin + content_w / 2,
+                img_y + img_h / 2,
+                f"Motiv-Bereich – {MONTH_SHORT_DE[month]} {year}",
+            )
+            c.restoreState()
+
+        # Kopfzeile
+        title_y = img_y - 22.0 * scale
+        c.setFillColorRGB(*(0.95, 0.97, 0.99) if is_dark else (0.12, 0.16, 0.22))
+        c.setFont("Helvetica-Bold", max(14.0, 20.0 * scale))
+        c.drawString(margin, title_y, f"{MONTH_NAMES_DE[month]} {year}")
+
+        state_name = BUNDESLAENDER.get(template.primary_state.upper(), template.primary_state)
+        c.setFont("Helvetica", max(7.0, 8.5 * scale))
+        c.setFillColorRGB(0.48, 0.53, 0.60)
+        c.drawRightString(width_pt - margin, title_y + 3.0 * scale, f"Spaltenkalender • {state_name}")
+
+        # Tabelle: Datum | Feiertag / Termine | Spalte 1 | Spalte 2 | Spalte 3
+        table_top = title_y - 12.0 * scale
+        table_bot = margin + 6.0 * scale
+        header_h = 16.0 * scale
+        row_h = (table_top - table_bot - header_h) / max(len(entries), 31)
+
+        col_date_w = 56.0 * scale
+        col_ev_w = content_w * 0.30
+        free_col_w = (content_w - col_date_w - col_ev_w) / 3.0
+        col_xs = [
+            margin,
+            margin + col_date_w,
+            margin + col_date_w + col_ev_w,
+            margin + col_date_w + col_ev_w + free_col_w,
+            margin + col_date_w + col_ev_w + 2 * free_col_w,
+        ]
+        col_ws = [col_date_w, col_ev_w, free_col_w, free_col_w, free_col_w]
+        headers = ("Tag", "Feiertage & Termine", "Spalte 1", "Spalte 2", "Notizen")
+
+        # Header
+        c.setFont("Helvetica-Bold", max(7.0, 8.5 * scale))
+        for cx, cw, h_label in zip(col_xs, col_ws, headers, strict=False):
+            c.setFillColorRGB(*(0.16, 0.21, 0.27) if is_dark else (0.93, 0.95, 0.97))
+            c.setStrokeColorRGB(*(0.28, 0.34, 0.42) if is_dark else (0.80, 0.83, 0.88))
+            c.rect(cx, table_top - header_h, cw, header_h, stroke=1, fill=1)
+            c.setFillColorRGB(*(0.90, 0.94, 0.98) if is_dark else (0.18, 0.22, 0.28))
+            c.drawString(cx + 4.0 * scale, table_top - header_h + 4.5 * scale, h_label)
+
+        # Tageszeilen
+        font_sz = max(6.0, min(8.2 * scale, row_h * 0.62))
+        for idx, entry in enumerate(entries):
+            y_top = table_top - header_h - idx * row_h
+            y_bot = y_top - row_h
+
+            if entry.holiday_name:
+                bg = (0.30, 0.17, 0.19) if is_dark else (0.99, 0.92, 0.92)
+            elif entry.is_weekend:
+                bg = (0.17, 0.20, 0.25) if is_dark else (0.95, 0.96, 0.98)
+            else:
+                bg = (0.12, 0.15, 0.20) if is_dark else (1.0, 1.0, 1.0)
+
+            for cx, cw in zip(col_xs, col_ws, strict=False):
+                c.setFillColorRGB(*bg)
+                c.setStrokeColorRGB(*(0.24, 0.29, 0.36) if is_dark else (0.86, 0.88, 0.91))
+                c.setLineWidth(0.4 * scale)
+                c.rect(cx, y_bot, cw, row_h, stroke=1, fill=1)
+
+            # Ferien-Farbbalken links
+            if entry.school_vacation_name:
+                vtype = classify_vacation_type(entry.school_vacation_name)
+                c.setFillColorRGB(*VACATION_COLORS.get(vtype, (0.85, 0.88, 0.92)))
+                c.rect(margin + 0.5, y_bot + 0.5, 3.5 * scale, row_h - 1.0, stroke=0, fill=1)
+
+            # Tag + Wochentag + KW bei Montag
+            c.setFont("Helvetica-Bold", font_sz)
+            if entry.holiday_name or entry.is_weekend:
+                c.setFillColorRGB(0.84, 0.26, 0.26)
+            elif is_dark:
+                c.setFillColorRGB(0.95, 0.97, 0.99)
+            else:
+                c.setFillColorRGB(0.14, 0.17, 0.22)
+            day_txt = f"{entry.date.day:02d} {entry.weekday_short}"
+            if entry.date.weekday() == 0:
+                day_txt += f"  KW{entry.iso_week:02d}"
+            c.drawString(col_xs[0] + 5.5 * scale, y_bot + row_h * 0.28, day_txt)
+
+            # Feiertage & eigene Termine
+            parts = []
+            if entry.holiday_name:
+                parts.append(entry.holiday_name)
+            parts.extend(entry.custom_events)
+            if parts:
+                c.setFont("Helvetica", font_sz * 0.92)
+                if entry.holiday_name:
+                    c.setFillColorRGB(0.80, 0.22, 0.22)
+                elif is_dark:
+                    c.setFillColorRGB(0.65, 0.85, 0.98)
+                else:
+                    c.setFillColorRGB(0.12, 0.36, 0.68)
+                max_ch = max(14, int(col_ev_w / (font_sz * 0.5)))
+                c.drawString(col_xs[1] + 4.0 * scale, y_bot + row_h * 0.28, " • ".join(parts)[:max_ch])
 
     def _draw_month_page(
         self,

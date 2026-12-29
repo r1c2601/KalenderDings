@@ -28,7 +28,7 @@ def get_app_data_dir() -> Path:
         base = Path(local_app_data) / "KalenderDings"
     else:
         base = Path.home() / ".kalenderdings"
-    for sub in ("templates", "events", "cache", "images", "output"):
+    for sub in ("templates", "events", "cache", "images", "projects", "output"):
         (base / sub).mkdir(parents=True, exist_ok=True)
     return base
 

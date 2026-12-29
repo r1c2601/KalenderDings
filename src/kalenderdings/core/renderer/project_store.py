@@ -1,0 +1,128 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from kalenderdings.core.renderer.layer_engine import Layer, LayerDocument
+
+
+class StudioProjectStore:
+    """Speichert und lädt Ebenen-Projekte pro Monat (oder Deckblatt = Monat 0) als JSON."""
+
+    def __init__(self, projects_dir: Path) -> None:
+        self.projects_dir = projects_dir
+        self.projects_dir.mkdir(parents=True, exist_ok=True)
+
+    def project_path(self, year: int, month: int) -> Path:
+        return self.projects_dir / f"studio_{year}_{month:02d}.json"
+
+    def save(self, year: int, month: int, doc: LayerDocument) -> Path:
+        path = self.project_path(year, month)
+        payload = self.document_to_dict(doc)
+        path.write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        return path
+
+    def load(self, year: int, month: int) -> LayerDocument | None:
+        path = self.project_path(year, month)
+        if not path.exists():
+            return None
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            return self.document_from_dict(raw)
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def document_to_dict(doc: LayerDocument) -> dict[str, Any]:
+        return {
+            "width": doc.width,
+            "height": doc.height,
+            "bg_color": doc.bg_color,
+            "bg_texture": doc.bg_texture,
+            "bg_image_path": str(doc.bg_image_path) if doc.bg_image_path else None,
+            "layers": [StudioProjectStore._layer_to_dict(lay) for lay in doc.layers],
+        }
+
+    @staticmethod
+    def document_from_dict(data: dict[str, Any]) -> LayerDocument:
+        bg_raw = data.get("bg_image_path")
+        bg_path = Path(bg_raw) if bg_raw else None
+        if bg_path and not bg_path.exists():
+            bg_path = None
+        doc = LayerDocument(
+            width=int(data.get("width", 1600)),
+            height=int(data.get("height", 1200)),
+            bg_color=str(data.get("bg_color", "#161e2a")),
+            bg_texture=str(data.get("bg_texture", "none")),
+            bg_image_path=bg_path,
+        )
+        for item in data.get("layers", []):
+            if isinstance(item, dict):
+                doc.layers.append(StudioProjectStore._layer_from_dict(item))
+        return doc
+
+    @staticmethod
+    def _layer_to_dict(lay: Layer) -> dict[str, Any]:
+        return {
+            "id": lay.id,
+            "name": lay.name,
+            "kind": lay.kind,
+            "image_path": str(lay.image_path) if lay.image_path else None,
+            "processed_path": str(lay.processed_path) if lay.processed_path else None,
+            "visible": lay.visible,
+            "opacity": lay.opacity,
+            "blend_mode": lay.blend_mode,
+            "x_rel": lay.x_rel,
+            "y_rel": lay.y_rel,
+            "width_rel": lay.width_rel,
+            "height_rel": lay.height_rel,
+            "rotation": lay.rotation,
+            "crop_box": list(lay.crop_box),
+            "crop_focus": lay.crop_focus,
+            "border_px": lay.border_px,
+            "border_color": lay.border_color,
+            "shadow": lay.shadow,
+            "polaroid_style": lay.polaroid_style,
+            "polaroid_caption": lay.polaroid_caption,
+            "text": lay.text,
+            "text_color": lay.text_color,
+            "font_size": lay.font_size,
+        }
+
+    @staticmethod
+    def _layer_from_dict(d: dict[str, Any]) -> Layer:
+        img_p = Path(d["image_path"]) if d.get("image_path") else None
+        proc_p = Path(d["processed_path"]) if d.get("processed_path") else None
+        if proc_p and not proc_p.exists():
+            proc_p = None
+        cb_raw = d.get("crop_box", [0.0, 0.0, 1.0, 1.0])
+        cb = (float(cb_raw[0]), float(cb_raw[1]), float(cb_raw[2]), float(cb_raw[3]))
+        return Layer(
+            id=str(d.get("id", "")) or "layer",
+            name=str(d.get("name", "Ebene")),
+            kind=str(d.get("kind", "image")),
+            image_path=img_p,
+            processed_path=proc_p,
+            visible=bool(d.get("visible", True)),
+            opacity=float(d.get("opacity", 1.0)),
+            blend_mode=str(d.get("blend_mode", "normal")),
+            x_rel=float(d.get("x_rel", 0.5)),
+            y_rel=float(d.get("y_rel", 0.5)),
+            width_rel=float(d.get("width_rel", 0.45)),
+            height_rel=float(d["height_rel"]) if d.get("height_rel") is not None else None,
+            rotation=float(d.get("rotation", 0.0)),
+            crop_box=cb,
+            crop_focus=str(d.get("crop_focus", "top")),
+            border_px=int(d.get("border_px", 8)),
+            border_color=str(d.get("border_color", "#ffffff")),
+            shadow=bool(d.get("shadow", True)),
+            polaroid_style=bool(d.get("polaroid_style", False)),
+            polaroid_caption=str(d.get("polaroid_caption", "")),
+            text=str(d.get("text", "")),
+            text_color=str(d.get("text_color", "#ffffff")),
+            font_size=int(d.get("font_size", 44)),
+        )

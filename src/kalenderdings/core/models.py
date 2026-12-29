@@ -100,6 +100,10 @@ class CalendarTemplate:
     duplex: bool = False
     bleed_mm: float = 3.0
     theme: str = "classic_light"
+    layout_style: str = "grid"  # "grid" | "columns"
+    include_cover_page: bool = True
+    cover_title: str = ""
+    cover_subtitle: str = ""
     primary_state: str = "SN"
     show_holidays: bool = True
     show_school_holidays: bool = True
@@ -123,6 +127,10 @@ class CalendarTemplate:
             "duplex": self.duplex,
             "bleed_mm": self.bleed_mm,
             "theme": self.theme,
+            "layout_style": self.layout_style,
+            "include_cover_page": self.include_cover_page,
+            "cover_title": self.cover_title,
+            "cover_subtitle": self.cover_subtitle,
             "primary_state": self.primary_state,
             "show_holidays": self.show_holidays,
             "show_school_holidays": self.show_school_holidays,
@@ -145,6 +153,10 @@ class CalendarTemplate:
             duplex=bool(data.get("duplex", False)),
             bleed_mm=float(data.get("bleed_mm", 3.0)),
             theme=data.get("theme", "classic_light"),
+            layout_style=data.get("layout_style", "grid"),
+            include_cover_page=bool(data.get("include_cover_page", True)),
+            cover_title=str(data.get("cover_title", "")),
+            cover_subtitle=str(data.get("cover_subtitle", "")),
             primary_state=data.get("primary_state", "SN"),
             show_holidays=bool(data.get("show_holidays", True)),
             show_school_holidays=bool(data.get("show_school_holidays", True)),

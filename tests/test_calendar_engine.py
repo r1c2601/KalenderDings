@@ -171,3 +171,61 @@ def test_v050_textures_cutout_layers_and_registry(tmp_path) -> None:
     gemini_cfg["api_key"] = "AIza_dummy_test_key"
     prov = create_provider_from_config(gemini_cfg)
     assert prov.name == "gemini"
+
+
+def test_v060_project_store_and_cover_columns_pdf(tmp_path) -> None:
+    from PIL import Image
+    import re
+
+    from kalenderdings.core.renderer.layer_engine import Layer, LayerDocument
+    from kalenderdings.core.renderer.project_store import StudioProjectStore
+
+    # 1. StudioProjectStore Roundtrip
+    img_path = tmp_path / "photo.jpg"
+    Image.new("RGB", (300, 200), (40, 120, 180)).save(img_path)
+
+    store = StudioProjectStore(tmp_path / "projects")
+    doc = LayerDocument(width=1600, height=1200, bg_color="#101820", bg_texture="wood")
+    doc.layers.append(
+        Layer(
+            name="Foto 1",
+            kind="image",
+            image_path=img_path,
+            x_rel=0.35,
+            y_rel=0.45,
+            rotation=-6.0,
+            crop_box=(0.1, 0.05, 0.9, 0.95),
+            polaroid_style=True,
+            polaroid_caption="Sommer 2026",
+        )
+    )
+    saved = store.save(2027, 0, doc)
+    assert saved.exists()
+
+    reloaded = store.load(2027, 0)
+    assert reloaded is not None
+    assert reloaded.bg_texture == "wood"
+    assert len(reloaded.layers) == 1
+    assert reloaded.layers[0].polaroid_caption == "Sommer 2026"
+    assert reloaded.layers[0].crop_box == (0.1, 0.05, 0.9, 0.95)
+
+    # 2. 14-Seiten-PDF mit Deckblatt (Seite 1) + 12 Monaten Spaltenkalender + 40°-Ferienmatrix
+    tpl = CalendarTemplate(
+        name="Familie 2027",
+        paper_format=PaperFormat.A3,
+        primary_state="SN",
+        layout_style="columns",
+        include_cover_page=True,
+        cover_title="Unser Familienkalender",
+        vacation_matrix_back_cover=True,
+    )
+    vacations = VacationProvider(tmp_path / "cache").get_vacations(2027, allow_online=False)
+    year_data = CalendarEngine().build_year(2027, tpl, vacations=vacations, compact_events=True)
+    pdf_path = tmp_path / "kalender_14_pages.pdf"
+    PDFCalendarRenderer().render_year_pdf(
+        2027, tpl, year_data, pdf_path, month_images={0: img_path}, vacations=vacations
+    )
+    assert pdf_path.exists()
+    pdf_bytes = pdf_path.read_bytes()
+    pages = re.findall(rb"/Type\s*/Page\b", pdf_bytes)
+    assert len(pages) == 14

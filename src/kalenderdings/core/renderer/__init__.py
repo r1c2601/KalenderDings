@@ -20,6 +20,7 @@ from kalenderdings.core.renderer.layer_engine import (
     LayerEngine,
 )
 from kalenderdings.core.renderer.pdf_engine import PDFCalendarRenderer
+from kalenderdings.core.renderer.project_store import StudioProjectStore
 from kalenderdings.core.renderer.textures import TEXTURE_PRESETS, generate_texture
 from kalenderdings.core.renderer.vacation_matrix import (
     VACATION_COLORS,
@@ -43,6 +44,7 @@ __all__ = [
     "LayerDocument",
     "LayerEngine",
     "PDFCalendarRenderer",
+    "StudioProjectStore",
     "VacationMatrixCell",
     "build_vacation_matrix",
     "classify_vacation_type",
