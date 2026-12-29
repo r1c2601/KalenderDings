@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       console_mode:
-        description: "Konsolenfenster anzeigen (aktuell nötig für CLI)"
+        description: "Konsolenfenster anzeigen (nur für Fehlersuche)"
         required: false
-        default: true
+        default: false
         type: boolean
 
 jobs:
@@ -25,8 +25,11 @@ jobs:
       - name: Abhängigkeiten installieren
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[pdf]"
+          pip install -e ".[pdf,dev]"
           pip install pyinstaller
+
+      - name: Tests ausführen
+        run: pytest
 
       - name: KalenderDings.exe bauen
         shell: pwsh
@@ -39,6 +42,7 @@ jobs:
             --noconfirm `
             --name KalenderDings `
             --paths src `
+            --hidden-import "PIL._tkinter_finder" `
             --add-data "src/kalenderdings/config;kalenderdings/config" `
             --add-data "src/kalenderdings/data;kalenderdings/data" `
             src/kalenderdings/main.py
