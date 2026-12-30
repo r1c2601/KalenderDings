@@ -17,8 +17,10 @@ from kalenderdings.core.renderer.cutout import (
 )
 from kalenderdings.core.renderer.layer_engine import Layer, LayerDocument, LayerEngine
 from kalenderdings.core.renderer.project_store import StudioProjectStore
+from kalenderdings.core.renderer.studio_templates import apply_studio_template
 from kalenderdings.core.settings_store import SettingsStore
 from kalenderdings.gui.settings_dialog import SettingsDialog
+from kalenderdings.gui.splash import apply_window_icon
 from kalenderdings.gui.studio.canvas_view import StudioCanvasView
 from kalenderdings.gui.studio.crop_dialog import CropDialog
 from kalenderdings.gui.studio.ps_options_bar import PSOptionsBar
@@ -28,12 +30,7 @@ from kalenderdings.gui.theme import PALETTE, apply_ultrachic_theme
 
 
 class CollageDialog(tk.Toplevel):
-    """Photoshop-inspiriertes Collage- & Ebenen-Studio:
-    - Oben: Horizontale Optionsleiste (Layout, Rahmen, Schatten, Polaroid, Strg+Z, ⚙)
-    - Links: Schmale vertikale Werkzeugleiste (54px) inkl. Farbfeldern & Shortcuts (V, C, W, A, T, I, O)
-    - Mitte: Große dunkle Arbeitsfläche mit Maus-Drag, Mausrad-Zoom/Drehung & Eckanfassern
-    - Rechts: Gedockte Panels (Eigenschaften/Hintergrund/KI-BG oben + Ebenen-Panel unten)
-    """
+    """Eigenständiges, voll maximier- & ablegbares Photoshop-Studio (v0.8.0)."""
 
     def __init__(
         self,
@@ -48,24 +45,27 @@ class CollageDialog(tk.Toplevel):
     ) -> None:
         super().__init__(parent)
         self.title(f"KalenderDings Studio – {month_label} {year}")
-        self.geometry("1320x800")
+        self.geometry("1360x820")
         self.minsize(1060, 660)
-        self.transient(parent)
-        self.grab_set()
+        # Voll aufspann- und ablegbar (kein transient/grab_set Zwang!)
+        self.resizable(True, True)
         apply_ultrachic_theme(self)
+        apply_window_icon(self)
 
         self.app_data_dir = app_data_dir
         self.settings_store = settings_store
         self.project_store = StudioProjectStore(app_data_dir / "projects")
         self.year = year
         self.month = month
+        self.month_label = month_label
         self.on_apply = on_apply
         self.on_settings_changed = on_settings_changed
+        self._is_fullscreen = False
 
         loaded = self.project_store.load(year, month)
         if loaded is not None:
             self.doc = loaded
-            init_msg = f"Projekt geladen ({month_label} {year}, {len(loaded.layers)} Ebenen) • Shortcuts: V, O, C, W, T, I, Strg+Z"
+            init_msg = f"Projekt geladen ({month_label} {year}, {len(loaded.layers)} Ebenen) • Shortcuts: V, O, N, C, W, T, I, Strg+Z/Y/D, F11"
         else:
             col_cfg = self.settings_store.load().get("collage", {})
             self.doc = LayerDocument(
@@ -74,10 +74,11 @@ class CollageDialog(tk.Toplevel):
                 bg_color=str(col_cfg.get("default_bg_color", "#161e2a")),
                 bg_texture=str(col_cfg.get("default_texture", "none")),
             )
-            init_msg = "Links auf 🖼 (O) klicken, um Fotos zu platzieren • Shortcuts: V, O, C, W, T, I, Strg+Z"
+            init_msg = "Links 'Foto' (O), 'Leere' (N) oder oben eine 1-Klick-Vorlage wählen • F11 = Vollbild"
 
         self.selected_layer_idx: int | None = len(self.doc.layers) - 1 if self.doc.layers else None
         self._undo_stack: list[LayerDocument] = []
+        self._redo_stack: list[LayerDocument] = []
         self._provider_map: dict[str, dict[str, Any]] = {}
         self.var_status = tk.StringVar(value=init_msg)
 
@@ -87,23 +88,23 @@ class CollageDialog(tk.Toplevel):
         self._bind_shortcuts()
 
     def _build_ui(self) -> None:
-        # 1. Oben: Photoshop-Optionsleiste
         self.options_bar = PSOptionsBar(
             self,
+            on_apply_template=self._apply_studio_template,
             on_apply_layout=self._apply_preset,
-            on_quick_prop_change=self._on_options_bar_prop_change,
+            on_zoom_change=lambda z: self.canvas_view.set_zoom(z),
+            on_grid_toggle=lambda g: self.canvas_view.set_show_grid(g),
             on_undo=self._undo,
+            on_redo=self._redo,
+            on_toggle_fullscreen=self._toggle_fullscreen,
             on_open_settings=lambda: self._open_settings("collage"),
         )
-        self.options_bar.pack(side=tk.TOP, fill=tk.X, padx=8, pady=(8, 4))
+        self.options_bar.pack(side=tk.TOP, fill=tk.X, padx=8, pady=(6, 4))
 
-        # 2. Unten: Status- & Aktionsleiste
-        footer = ttk.Frame(self, padding=(10, 7))
+        footer = ttk.Frame(self, padding=(10, 6))
         footer.pack(side=tk.BOTTOM, fill=tk.X)
-        ttk.Label(footer, textvariable=self.var_status, foreground=PALETTE["fg_secondary"]).pack(
-            side=tk.LEFT
-        )
-        ttk.Button(footer, text="Abbrechen", command=self.destroy).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Label(footer, textvariable=self.var_status, foreground=PALETTE["fg_secondary"]).pack(side=tk.LEFT)
+        ttk.Button(footer, text="Schließen", command=self.destroy).pack(side=tk.RIGHT, padx=(6, 0))
         ttk.Button(
             footer,
             text="Speichern & für diese Seite übernehmen",
@@ -111,7 +112,6 @@ class CollageDialog(tk.Toplevel):
             command=self._apply_collage,
         ).pack(side=tk.RIGHT)
 
-        # 3. Arbeitsbereich: Schmale Toolbar links | Große Leinwand Mitte | Dock rechts
         workspace = ttk.Frame(self, padding=(8, 2, 8, 2))
         workspace.pack(fill=tk.BOTH, expand=True)
 
@@ -128,12 +128,20 @@ class CollageDialog(tk.Toplevel):
             initial_texture=self.doc.bg_texture,
             on_select_layer=self._select_layer,
             on_add_photos=self._add_photo_layers,
+            on_add_empty=self._add_empty_layer,
             on_add_text=self._add_text_layer,
+            on_duplicate_layer=self._duplicate_layer,
+            on_toggle_lock=self._toggle_lock,
             on_toggle_vis=self._toggle_visibility,
             on_move_layer=self._move_layer,
             on_delete_layer=self._delete_layer,
             on_layer_props_changed=self._on_dock_props_changed,
+            on_flip_h=self._flip_h,
+            on_flip_v=self._flip_v,
+            on_rotate_90=self._rotate_90,
+            on_align=self._align_layer,
             on_pick_layer_color=self._pick_layer_color,
+            on_pick_fill_color=self._pick_fill_color,
             on_pipette_layer_color=lambda: self._activate_canvas_tool("pipette_border"),
             on_texture_change=self._on_texture_change,
             on_pick_bg_color=self._pick_bg_color,
@@ -154,12 +162,23 @@ class CollageDialog(tk.Toplevel):
         )
         self.canvas_view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
+    def _toggle_fullscreen(self) -> None:
+        self._is_fullscreen = not self._is_fullscreen
+        self.attributes("-fullscreen", self._is_fullscreen)
+
     def _bind_shortcuts(self) -> None:
         self.bind("<Control-z>", lambda _e: self._undo())
         self.bind("<Control-Z>", lambda _e: self._undo())
+        self.bind("<Control-y>", lambda _e: self._redo())
+        self.bind("<Control-Y>", lambda _e: self._redo())
+        self.bind("<Control-d>", lambda _e: self._duplicate_layer())
+        self.bind("<Control-D>", lambda _e: self._duplicate_layer())
+        self.bind("<F11>", lambda _e: self._toggle_fullscreen())
+        self.bind("<Escape>", lambda _e: self._exit_fullscreen_if_active())
         for key, tool in (
             ("v", "select"),
             ("o", "add_photo"),
+            ("n", "add_empty"),
             ("c", "crop"),
             ("w", "wand"),
             ("a", "auto_cutout"),
@@ -168,8 +187,11 @@ class CollageDialog(tk.Toplevel):
         ):
             self.bind(f"<{key}>", lambda e, tk_key=tool: self._shortcut_dispatch(e, tk_key))
 
+    def _exit_fullscreen_if_active(self) -> None:
+        if self._is_fullscreen:
+            self._toggle_fullscreen()
+
     def _shortcut_dispatch(self, event: tk.Event, tool_key: str) -> None:
-        # Nicht auslösen, wenn der Nutzer gerade in ein Textfeld tippt
         if isinstance(event.widget, (tk.Entry, ttk.Entry, tk.Text, ttk.Spinbox)):
             return
         self._on_toolbar_action(tool_key)
@@ -178,10 +200,11 @@ class CollageDialog(tk.Toplevel):
         if tool_key == "select":
             self.toolbar.set_active_tool("select")
             self.canvas_view.set_tool("select")
-            self.options_bar.set_tool_badge("↖ Verschieben (V)")
-            self.var_status.set("↖ Verschieben: Ebene auf der Arbeitsfläche anklicken & ziehen.")
+            self.options_bar.set_tool_badge("↖ Schieben (V)")
         elif tool_key == "add_photo":
             self._add_photo_layers()
+        elif tool_key == "add_empty":
+            self._add_empty_layer()
         elif tool_key == "crop":
             self._crop_layer()
         elif tool_key == "wand":
@@ -195,20 +218,33 @@ class CollageDialog(tk.Toplevel):
         elif tool_key == "reset_cutout":
             self._reset_cutout()
 
-    # --- Undo Stack ---
+    # --- Undo / Redo ---
     def _push_undo(self) -> None:
         self._undo_stack.append(copy.deepcopy(self.doc))
-        if len(self._undo_stack) > 25:
+        if len(self._undo_stack) > 30:
             self._undo_stack.pop(0)
+        self._redo_stack.clear()
 
     def _undo(self) -> None:
         if not self._undo_stack:
             self.var_status.set("Nichts zum Rückgängigmachen vorhanden.")
             return
+        self._redo_stack.append(copy.deepcopy(self.doc))
         self.doc = self._undo_stack.pop()
         if self.selected_layer_idx is not None and self.selected_layer_idx >= len(self.doc.layers):
             self.selected_layer_idx = len(self.doc.layers) - 1 if self.doc.layers else None
-        self.var_status.set("↶ Schritt rückgängig gemacht.")
+        self.var_status.set("↶ Rückgängig.")
+        self._sync_ui()
+
+    def _redo(self) -> None:
+        if not self._redo_stack:
+            self.var_status.set("Nichts zum Wiederherstellen vorhanden.")
+            return
+        self._undo_stack.append(copy.deepcopy(self.doc))
+        self.doc = self._redo_stack.pop()
+        if self.selected_layer_idx is not None and self.selected_layer_idx >= len(self.doc.layers):
+            self.selected_layer_idx = len(self.doc.layers) - 1 if self.doc.layers else None
+        self.var_status.set("↷ Wiederhergestellt.")
         self._sync_ui()
 
     # --- Sync & Selection ---
@@ -222,7 +258,6 @@ class CollageDialog(tk.Toplevel):
         lay = self._get_selected_layer()
         self.right_dock.sync_from_layer(lay)
         if lay is not None:
-            self.options_bar.sync_layer_quick_props(lay.border_px, lay.shadow, lay.polaroid_style)
             fg = lay.text_color if lay.kind == "text" else lay.border_color
             self.toolbar.update_swatches(fg, self.doc.bg_color)
         else:
@@ -236,19 +271,9 @@ class CollageDialog(tk.Toplevel):
 
     def _on_dock_props_changed(self) -> None:
         lay = self._get_selected_layer()
-        if not lay:
+        if not lay or lay.locked:
             return
         self.right_dock.write_to_layer(lay)
-        self.canvas_view.refresh()
-
-    def _on_options_bar_prop_change(self) -> None:
-        lay = self._get_selected_layer()
-        if not lay:
-            return
-        self._push_undo()
-        lay.border_px = max(0, int(self.options_bar.var_border.get()))
-        lay.shadow = bool(self.options_bar.var_shadow.get())
-        lay.polaroid_style = bool(self.options_bar.var_polaroid.get())
         self.canvas_view.refresh()
 
     def _on_canvas_layer_changed(self) -> None:
@@ -272,8 +297,31 @@ class CollageDialog(tk.Toplevel):
         LayerEngine.apply_layout_preset(
             self.doc,
             self.options_bar.current_layout_key(),
-            border_px=int(self.options_bar.var_border.get()),
+            border_px=int(self.right_dock.var_border.get()),
         )
+        self._sync_ui()
+
+    def _add_empty_layer(self) -> None:
+        self._push_undo()
+        count = sum(1 for l in self.doc.layers if l.kind == "empty") + 1
+        self.doc.layers.append(
+            Layer(
+                name=f"Leere Ebene {count}",
+                kind="empty",
+                x_rel=0.5,
+                y_rel=0.5,
+                width_rel=0.70,
+                height_rel=0.22,
+                frame_style="glass",
+                border_px=4,
+                border_color="#ffffff",
+                fill_color="#14b8a6",
+                fill_alpha=0.28,
+                corner_radius=16,
+            )
+        )
+        self.selected_layer_idx = len(self.doc.layers) - 1
+        self.var_status.set("⬜ Leere / Glas-Rahmen-Ebene hinzugefügt (rechts unter 'Effekte' anpassbar).")
         self._sync_ui()
 
     def _add_text_layer(self) -> None:
@@ -296,6 +344,30 @@ class CollageDialog(tk.Toplevel):
             )
         )
         self.selected_layer_idx = len(self.doc.layers) - 1
+        self._sync_ui()
+
+    def _duplicate_layer(self) -> None:
+        lay = self._get_selected_layer()
+        if not lay:
+            return
+        self._push_undo()
+        dup = copy.deepcopy(lay)
+        dup.name = f"{lay.name} (Kopie)"
+        dup.locked = False
+        dup.x_rel = min(0.95, lay.x_rel + 0.04)
+        dup.y_rel = min(0.95, lay.y_rel + 0.04)
+        self.doc.layers.append(dup)
+        self.selected_layer_idx = len(self.doc.layers) - 1
+        self.var_status.set(f"⧉ Ebene '{lay.name}' dupliziert.")
+        self._sync_ui()
+
+    def _toggle_lock(self) -> None:
+        lay = self._get_selected_layer()
+        if not lay:
+            return
+        self._push_undo()
+        lay.locked = not lay.locked
+        self.var_status.set(f"🔒 Ebene '{lay.name}' {'gesperrt' if lay.locked else 'entsperrt'}.")
         self._sync_ui()
 
     def _toggle_visibility(self) -> None:
@@ -323,9 +395,54 @@ class CollageDialog(tk.Toplevel):
     def _delete_layer(self) -> None:
         if self.selected_layer_idx is None:
             return
+        lay = self._get_selected_layer()
+        if lay and lay.locked:
+            messagebox.showinfo("Gesperrt", "Diese Ebene ist gesperrt (🔒). Bitte zuerst entsperren.", parent=self)
+            return
         self._push_undo()
         self.doc.layers.pop(self.selected_layer_idx)
         self.selected_layer_idx = len(self.doc.layers) - 1 if self.doc.layers else None
+        self._sync_ui()
+
+    # --- Transform Helpers ---
+    def _flip_h(self) -> None:
+        lay = self._get_selected_layer()
+        if lay and not lay.locked:
+            self._push_undo()
+            lay.flip_h = not lay.flip_h
+            self.canvas_view.refresh()
+
+    def _flip_v(self) -> None:
+        lay = self._get_selected_layer()
+        if lay and not lay.locked:
+            self._push_undo()
+            lay.flip_v = not lay.flip_v
+            self.canvas_view.refresh()
+
+    def _rotate_90(self) -> None:
+        lay = self._get_selected_layer()
+        if lay and not lay.locked:
+            self._push_undo()
+            lay.rotation = ((lay.rotation + 90.0 + 180.0) % 360.0) - 180.0
+            self._sync_ui()
+
+    def _align_layer(self, direction: str) -> None:
+        lay = self._get_selected_layer()
+        if not lay or lay.locked:
+            return
+        self._push_undo()
+        if direction == "left":
+            lay.x_rel = max(0.05, lay.width_rel / 2 + 0.03)
+        elif direction == "center_x":
+            lay.x_rel = 0.5
+        elif direction == "right":
+            lay.x_rel = min(0.95, 1.0 - lay.width_rel / 2 - 0.03)
+        elif direction == "top":
+            lay.y_rel = 0.22
+        elif direction == "center_y":
+            lay.y_rel = 0.5
+        elif direction == "bottom":
+            lay.y_rel = 0.80
         self._sync_ui()
 
     # --- Crop, Cutout, Pipette ---
@@ -396,6 +513,12 @@ class CollageDialog(tk.Toplevel):
         self._push_undo()
         lay.processed_path = None
         lay.crop_box = (0.0, 0.0, 1.0, 1.0)
+        lay.brightness = 1.0
+        lay.contrast = 1.0
+        lay.saturation = 1.0
+        lay.color_filter = "none"
+        lay.feather_px = 0
+        lay.corner_radius = 0
         self.var_status.set(f"↺ Ebene '{lay.name}' auf Original zurückgesetzt.")
         self._sync_ui()
 
@@ -416,7 +539,7 @@ class CollageDialog(tk.Toplevel):
 
     def _on_canvas_tool_click(self, tool: str, rel_x: float, rel_y: float, hex_col: str | None) -> None:
         self.toolbar.set_active_tool("select")
-        self.options_bar.set_tool_badge("↖ Verschieben (V)")
+        self.options_bar.set_tool_badge("↖ Schieben (V)")
         if tool == "pipette_bg" and hex_col:
             self._push_undo()
             self.doc.bg_color = hex_col
@@ -436,11 +559,18 @@ class CollageDialog(tk.Toplevel):
         elif tool == "wand":
             self._auto_cutout_layer(seed_rel=[(rel_x, rel_y)])
 
-    # --- Presets, BG, AI ---
+    # --- Templates, Presets, BG, AI ---
+    def _apply_studio_template(self, tpl_key: str) -> None:
+        self._push_undo()
+        apply_studio_template(self.doc, tpl_key, title_text=f"{self.month_label.upper()} {self.year}")
+        self.selected_layer_idx = len(self.doc.layers) - 1 if self.doc.layers else None
+        self.var_status.set(f"✦ Studio-Vorlage '{tpl_key}' angewendet.")
+        self._sync_ui()
+
     def _apply_preset(self, layout_key: str) -> None:
         self._push_undo()
         LayerEngine.apply_layout_preset(
-            self.doc, layout_key, border_px=int(self.options_bar.var_border.get())
+            self.doc, layout_key, border_px=int(self.right_dock.var_border.get())
         )
         self._sync_ui()
 
@@ -471,6 +601,16 @@ class CollageDialog(tk.Toplevel):
             else:
                 lay.border_color = chosen[1]
             self._sync_ui()
+
+    def _pick_fill_color(self) -> None:
+        lay = self._get_selected_layer()
+        if not lay:
+            return
+        chosen = colorchooser.askcolor(initialcolor=lay.fill_color, parent=self)
+        if chosen and chosen[1]:
+            self._push_undo()
+            lay.fill_color = chosen[1]
+            self.canvas_view.refresh()
 
     def _clear_bg_image(self) -> None:
         self._push_undo()
@@ -549,7 +689,7 @@ class CollageDialog(tk.Toplevel):
 
     def _apply_collage(self) -> None:
         if not self.doc.layers:
-            messagebox.showwarning("Keine Ebenen", "Bitte zuerst mindestens ein Foto hinzufügen.", parent=self)
+            messagebox.showwarning("Keine Ebenen", "Bitte zuerst mindestens eine Ebene hinzufügen.", parent=self)
             return
         try:
             self.project_store.save(self.year, self.month, self.doc)

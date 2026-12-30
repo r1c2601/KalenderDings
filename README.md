@@ -1,19 +1,22 @@
-# KalenderDings v0.7.0
+# KalenderDings v0.8.0
 
-Desktop-Kalendergenerator für **A4 bis A0** im ultrachicken Darkmode – mit **Photoshop-inspiriertem Ebenen-Studio**, zentralen **⚙-Einstellungen** (Firefox-Stil KI-Konfigurator), **14-Seiten-PDF** (Deckblatt + 12 Monate Grid/Spalten + 40°-Ferienmatrix) und 3-Spalten-Termineditor.
+Desktop-Kalendergenerator für **A4 bis A0** im ultrachicken Darkmode – mit eigenem **Flieger-Tauben-Logo (`kalenderdings.ico` + `kalenderpiep.png`)**, 3-Sekunden-Splashscreen, voll maximier- & ablegbarem **Photoshop-Studio**, Transparenz-/Frame-Effekten, Studio-Vorlagen und 14-Seiten-PDF.
 
-## Neu in v0.7.0 – Photoshop-Look & Feel im Studio
-- **Schmale vertikale Photoshop-Toolbar links (`ps_toolbar.py`, 54 px):**
-  - Kein breiter Dateipicker mehr – maximaler Platz für die Arbeitsfläche!
-  - Werkzeuge mit Hover-Tooltips & echten Shortcuts: **`V`** Verschieben, **`O`** Fotos platzieren, **`C`** Zuschneiden, **`W`** Zauberstab, **`A`** Auto-Freistellen, **`T`** Text, **`I`** Pipette, **`↺`** Original.
-  - Unten klassische **Vordergrund- & Hintergrund-Farbfelder** (direkt anklickbar).
-- **Horizontale Photoshop-Optionsleiste oben (`ps_options_bar.py`):**
-  - Aktives Werkzeug-Badge, 1-Klick-Layout-Presets, Rahmen/Schatten/Polaroid, `↶ Strg+Z` und `⚙`.
-- **Rechtes Photoshop-Dock (`ps_right_dock.py`):**
-  - Oben kompakte Tabs (**Eigenschaften**, **Hintergrund/Texturen**, **KI-BG**).
-  - Unten das klassische **Ebenen-Panel** mit Mischmodus + Deckkraft-Regler direkt oben und Mini-Fussleiste (`+🖼`, `+T`, `👁`, `▲`, `▼`, `🗑`).
-- **Arbeitsfläche mit 4 Eckanfassern (`canvas_view.py`):**
-  - Dunkler Workspace, türkiser Auswahlrahmen mit 4 Eckanfassern, Drag & Drop, Mausrad-Größe & Shift+Rad-Drehung.
+## Neu in v0.8.0
+- **Eigene Logos nativ eingebaut:**
+  - `kalenderdings.ico` (Multi-Size 16–256 px) für die Windows-EXE, Taskleiste & Fensterleiste.
+  - `kalenderpiep.png` (transparentes Maskottchen) für den 3-Sekunden-Start-Splashscreen und den App-Header.
+- **Voll aufspann- & ablegbares Studio-Fenster:**
+  - Eigenständiges Fenster mit Minimieren (`_`), Maximieren (`□`), Vollbild (`F11`) und freiem Verschieben auf den zweiten Monitor.
+- **Kompakte, beschriftete Photoshop-Toolbar links (`ps_toolbar.py`):**
+  - Kleinere Tasten mit klarer Kurzbeschriftung (*Schieben, Foto, Leere, Schnitt, Stab, Auto, Text, Pipette, Reset*) + Shortcuts (`V, O, N, C, W, A, T, I`) + Farbfelder.
+- **Leere Ebene + Transparenz- & Frame-Effekte (`layer_engine.py`, `ps_right_dock.py`):**
+  - **`+ Leere Ebene` (`N`):** Transparente Arbeits-, Rahmen- oder Bauchbinden-Ebene.
+  - **Frame-Stile:** *Kein Rahmen*, *Klassisch*, *Doppelrahmen/Passepartout*, *Milchglas-Karte (Glass)*, *Polaroid*.
+  - **Transparenzeffekte:** Abgerundete Ecken, weiche Kanten/Vignette (Feather), Füll-Transparenz & einstellbarer Schlagschatten.
+- **Studio-Vorlagen & Komfort-Werkzeuge:**
+  - 6 1-Klick-Studio-Vorlagen (*Magazin-Cover, Polaroid-Pinnwand, Minimal-Galerie, Milchglas-Karte, 3er-Streifen, Bauchbinde & Titel*).
+  - **Farb-Tab** (Helligkeit, Kontrast, Sättigung, Schwarzweiß, Sepia), **Spiegeln (H/V)**, **90° drehen**, **Ausrichten**, **Ebene duplizieren (`Strg+D`)**, **Ebene sperren (`🔒`)**, **Redo (`Strg+Y`)**, **Zoom** & **Drittel-Hilfslinien**.
 
 ## Build als Windows-EXE
 1. Inhalt des Ordners `KalenderDings/` auf GitHub hochladen.

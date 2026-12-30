@@ -229,3 +229,55 @@ def test_v060_project_store_and_cover_columns_pdf(tmp_path) -> None:
     pdf_bytes = pdf_path.read_bytes()
     pages = re.findall(rb"/Type\s*/Page\b", pdf_bytes)
     assert len(pages) == 14
+
+
+def test_v080_empty_layer_frames_filters_templates_and_assets(tmp_path) -> None:
+    from PIL import Image
+
+    from kalenderdings.core.paths import resource_path
+    from kalenderdings.core.renderer.layer_engine import Layer, LayerDocument, LayerEngine
+    from kalenderdings.core.renderer.studio_templates import STUDIO_TEMPLATES, apply_studio_template
+
+    # 1. Assets vorhanden
+    assert resource_path("assets/kalenderdings.ico").exists()
+    assert resource_path("assets/kalenderpiep.png").exists()
+
+    # 2. Foto + Leere Ebene + Frame/Transparenz-Effekte + Farbfilter
+    photo = tmp_path / "p1.jpg"
+    Image.new("RGB", (400, 300), (80, 140, 200)).save(photo)
+
+    doc = LayerDocument(width=800, height=600, bg_color="#121a24", bg_texture="bokeh")
+    doc.layers.append(
+        Layer(
+            name="Foto",
+            kind="image",
+            image_path=photo,
+            frame_style="glass",
+            corner_radius=16,
+            feather_px=8,
+            brightness=1.1,
+            contrast=1.15,
+            color_filter="sepia",
+            flip_h=True,
+        )
+    )
+    doc.layers.append(
+        Layer(
+            name="Bauchbinde",
+            kind="empty",
+            frame_style="double",
+            fill_color="#14b8a6",
+            fill_alpha=0.3,
+            corner_radius=12,
+        )
+    )
+    jpg = LayerEngine.render_jpeg_bytes(doc, 600, 450)
+    assert len(jpg) > 2000
+
+    # 3. Alle 6 Studio-Vorlagen rendern sauber
+    for key in STUDIO_TEMPLATES:
+        tdoc = LayerDocument(width=800, height=600)
+        tdoc.layers.append(Layer(name="Foto", kind="image", image_path=photo))
+        apply_studio_template(tdoc, key, title_text="TEST 2027")
+        out = LayerEngine.render_jpeg_bytes(tdoc, 500, 375)
+        assert len(out) > 1500

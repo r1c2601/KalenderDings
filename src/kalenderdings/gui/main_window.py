@@ -36,6 +36,7 @@ from kalenderdings.core.vacation_provider import VacationProvider
 from kalenderdings.gui.event_editor import EventEditorDialog
 from kalenderdings.gui.settings_dialog import SettingsDialog
 from kalenderdings.gui.studio import CollageDialog
+from kalenderdings.gui.splash import apply_window_icon, find_asset, show_splash_screen
 from kalenderdings.gui.theme import PALETTE, apply_ultrachic_theme
 
 MONTH_PILLS = (
@@ -66,6 +67,7 @@ class KalenderDingsApp(tk.Tk):
         self.geometry("1340x860")
         self.minsize(1100, 740)
         apply_ultrachic_theme(self)
+        apply_window_icon(self)
 
         self.app_data_dir = seed_initial_data()
         self.template_manager = TemplateManager(self.app_data_dir)
@@ -87,6 +89,7 @@ class KalenderDingsApp(tk.Tk):
         self._load_initial_defaults()
         self._update_month_pills()
         self._refresh_preview()
+        show_splash_screen(self, version=__version__, duration_ms=3000)
 
     def _init_vars(self) -> None:
         settings = self.settings_store.load()
@@ -131,6 +134,15 @@ class KalenderDingsApp(tk.Tk):
         # Topbar
         topbar = ttk.Frame(self, padding=(14, 10))
         topbar.pack(side=tk.TOP, fill=tk.X)
+        mascot_p = find_asset("kalenderpiep.png")
+        if mascot_p is not None:
+            try:
+                m_im = Image.open(mascot_p).convert("RGBA")
+                m_im.thumbnail((32, 32), Image.Resampling.LANCZOS)
+                self._header_mascot = ImageTk.PhotoImage(m_im)
+                tk.Label(topbar, image=self._header_mascot, bg=PALETTE["bg_root"]).pack(side=tk.LEFT, padx=(0, 8))
+            except Exception:
+                pass
         ttk.Label(topbar, text=f"KalenderDings  v{__version__}", style="Header.TLabel").pack(
             side=tk.LEFT, padx=(0, 20)
         )

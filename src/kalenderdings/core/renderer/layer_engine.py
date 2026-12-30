@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 from kalenderdings.core.renderer.textures import generate_texture
 
@@ -14,6 +14,20 @@ BLEND_MODES: dict[str, str] = {
     "multiply": "Multiplizieren",
     "screen": "Aufhellen (Screen)",
     "soft_light": "Weiches Licht",
+}
+
+FRAME_STYLES: dict[str, str] = {
+    "none": "Kein Rahmen",
+    "solid": "Klassischer Rahmen",
+    "double": "Doppelrahmen / Passepartout",
+    "glass": "Milchglas-Karte (Glass)",
+    "polaroid": "Polaroid-Karte",
+}
+
+COLOR_FILTERS: dict[str, str] = {
+    "none": "Original",
+    "bw": "Schwarzweiß",
+    "sepia": "Sepia (Warm)",
 }
 
 CROP_RATIOS: dict[str, float | None] = {
@@ -28,25 +42,39 @@ CROP_RATIOS: dict[str, float | None] = {
 @dataclass
 class Layer:
     name: str
-    kind: str = "image"  # "image" | "text"
+    kind: str = "image"  # "image" | "text" | "empty"
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
     image_path: Path | None = None
-    processed_path: Path | None = None  # z. B. freigestellte RGBA-PNG
+    processed_path: Path | None = None
     visible: bool = True
-    opacity: float = 1.0  # 0.0 .. 1.0
+    locked: bool = False
+    opacity: float = 1.0
     blend_mode: str = "normal"
-    x_rel: float = 0.5  # Mittelpunkt X (0..1)
-    y_rel: float = 0.5  # Mittelpunkt Y (0..1)
-    width_rel: float = 0.45  # Breite relativ zur Leinwand (0.05..1.5)
-    height_rel: float | None = None  # optional feste Höhe (für Raster-Slots)
+    x_rel: float = 0.5
+    y_rel: float = 0.5
+    width_rel: float = 0.45
+    height_rel: float | None = None
     rotation: float = 0.0
-    crop_box: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)  # l, t, r, b
+    crop_box: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
     crop_focus: str = "top"
     border_px: int = 8
     border_color: str = "#ffffff"
+    frame_style: str = "solid"  # none | solid | double | glass | polaroid
+    corner_radius: int = 0
+    feather_px: int = 0
+    fill_color: str = "#14b8a6"
+    fill_alpha: float = 0.25
     shadow: bool = True
+    shadow_opacity: float = 0.45
+    shadow_blur: int = 8
     polaroid_style: bool = False
     polaroid_caption: str = ""
+    flip_h: bool = False
+    flip_v: bool = False
+    brightness: float = 1.0
+    contrast: float = 1.0
+    saturation: float = 1.0
+    color_filter: str = "none"  # none | bw | sepia
     text: str = ""
     text_color: str = "#ffffff"
     font_size: int = 44
@@ -67,6 +95,18 @@ class LayerDocument:
     bg_texture: str = "none"
     bg_image_path: Path | None = None
     layers: list[Layer] = field(default_factory=list)
+
+
+def _hex_to_rgb(color: str) -> tuple[int, int, int]:
+    c = color.strip().lstrip("#")
+    if len(c) == 3:
+        c = "".join(ch * 2 for ch in c)
+    if len(c) != 6:
+        return (255, 255, 255)
+    try:
+        return (int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16))
+    except ValueError:
+        return (255, 255, 255)
 
 
 def _load_font(size: int) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
@@ -93,18 +133,63 @@ def _apply_blend(base_rgb: Image.Image, top_rgb: Image.Image, mode: str) -> Imag
     return top_rgb
 
 
+def _apply_color_adjustments(im: Image.Image, layer: Layer) -> Image.Image:
+    alpha = im.getchannel("A")
+    rgb = im.convert("RGB")
+    if abs(layer.brightness - 1.0) > 0.01:
+        rgb = ImageEnhance.Brightness(rgb).enhance(max(0.2, min(2.0, layer.brightness)))
+    if abs(layer.contrast - 1.0) > 0.01:
+        rgb = ImageEnhance.Contrast(rgb).enhance(max(0.2, min(2.0, layer.contrast)))
+    if abs(layer.saturation - 1.0) > 0.01:
+        rgb = ImageEnhance.Color(rgb).enhance(max(0.0, min(2.0, layer.saturation)))
+
+    if layer.color_filter == "bw":
+        rgb = ImageOps.grayscale(rgb).convert("RGB")
+    elif layer.color_filter == "sepia":
+        gray = ImageOps.grayscale(rgb)
+        r = gray.point(lambda p: min(255, int(p * 1.08 + 18)))
+        g = gray.point(lambda p: min(255, int(p * 0.96 + 8)))
+        b = gray.point(lambda p: min(255, int(p * 0.78)))
+        rgb = Image.merge("RGB", (r, g, b))
+
+    out = rgb.convert("RGBA")
+    out.putalpha(alpha)
+    return out
+
+
+def _apply_rounded_and_feather(im: Image.Image, radius_px: int, feather_px: int) -> Image.Image:
+    if radius_px <= 0 and feather_px <= 0:
+        return im
+    w, h = im.size
+    mask = Image.new("L", (w, h), 0)
+    draw = ImageDraw.Draw(mask)
+    inset = max(0, min(feather_px, min(w, h) // 4))
+    rad = max(0, min(radius_px, min(w - 2 * inset, h - 2 * inset) // 2))
+    if rad > 0:
+        draw.rounded_rectangle([inset, inset, w - 1 - inset, h - 1 - inset], radius=rad, fill=255)
+    else:
+        draw.rectangle([inset, inset, w - 1 - inset, h - 1 - inset], fill=255)
+    if feather_px > 0:
+        mask = mask.filter(ImageFilter.GaussianBlur(radius=float(feather_px)))
+
+    out = im.copy()
+    existing = out.getchannel("A")
+    out.putalpha(ImageChops.darker(existing, mask))
+    return out
+
+
 class LayerEngine:
-    """Rendert ein mehrschichtiges Dokument mit Ebenen, Mischmodi, Zuschnitt, Texturen & Schatten."""
+    """Rendert mehrschichtige Dokumente mit Foto-, Text- & Leer-Ebenen, Transparenzeffekten & Rahmen."""
 
     @staticmethod
     def apply_layout_preset(doc: LayerDocument, layout_key: str, border_px: int = 8) -> None:
-        """Ordnet alle sichtbaren Bild-Ebenen sauber nach einem Layout-Preset an."""
-        img_layers = [lay for lay in doc.layers if lay.kind == "image"]
+        img_layers = [lay for lay in doc.layers if lay.kind == "image" and not lay.locked]
         if not img_layers:
             return
 
         for lay in img_layers:
             lay.polaroid_style = layout_key == "polaroid"
+            lay.frame_style = "polaroid" if layout_key == "polaroid" else ("solid" if border_px > 0 else "none")
             lay.border_px = border_px
             lay.shadow = layout_key == "polaroid"
 
@@ -136,7 +221,6 @@ class LayerEngine:
                 lay.rotation = rot
             return
 
-        # Normalized slot boxes: (cx, cy, w_rel, h_rel)
         if layout_key == "grid_2x2":
             slots = [
                 (0.27, 0.27, 0.44, 0.44),
@@ -183,12 +267,13 @@ class LayerEngine:
             lay.rotation = 0.0
 
     @staticmethod
-    def render_image(doc: LayerDocument, target_width: int | None = None, target_height: int | None = None) -> Image.Image:
+    def render_image(
+        doc: LayerDocument, target_width: int | None = None, target_height: int | None = None
+    ) -> Image.Image:
         w = target_width or doc.width
         h = target_height or doc.height
         scale = w / max(float(doc.width), 1.0)
 
-        # 1. Hintergrund (KI-Bild > Offline-Textur > Volltonfarbe)
         if doc.bg_image_path and doc.bg_image_path.exists():
             with Image.open(doc.bg_image_path) as bg:
                 canvas = ImageOps.fit(
@@ -202,7 +287,6 @@ class LayerEngine:
         else:
             canvas = Image.new("RGBA", (w, h), doc.bg_color)
 
-        # 2. Ebenen von unten nach oben rendern
         for layer in doc.layers:
             if not layer.visible or layer.opacity <= 0.0:
                 continue
@@ -229,6 +313,56 @@ class LayerEngine:
     def _render_single_layer(
         layer: Layer, canvas_w: int, canvas_h: int, scale: float
     ) -> tuple[Image.Image, int, int] | None:
+        # 1. LEERE EBENE (Transparenter Frame / Bauchbinde / Glas-Karte / Farb-Overlay)
+        if layer.kind == "empty":
+            tw = max(24, int(canvas_w * layer.width_rel))
+            th = max(24, int(canvas_h * (layer.height_rel if layer.height_rel is not None else 0.22)))
+            card = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(card)
+            rad = max(0, int(layer.corner_radius * scale))
+            border = max(0, int(layer.border_px * scale))
+            fill_rgb = _hex_to_rgb(layer.fill_color or layer.border_color)
+            fill_a = max(0, min(255, int(layer.fill_alpha * 255)))
+            border_rgb = _hex_to_rgb(layer.border_color)
+
+            if layer.frame_style == "glass":
+                draw.rounded_rectangle(
+                    [0, 0, tw - 1, th - 1],
+                    radius=max(rad, int(14 * scale)),
+                    fill=(*fill_rgb, max(40, fill_a)),
+                    outline=(255, 255, 255, 165),
+                    width=max(2, border),
+                )
+            elif layer.frame_style == "double":
+                if fill_a > 0:
+                    draw.rounded_rectangle([0, 0, tw - 1, th - 1], radius=rad, fill=(*fill_rgb, fill_a))
+                bw = max(2, border)
+                draw.rounded_rectangle([0, 0, tw - 1, th - 1], radius=rad, outline=(*border_rgb, 240), width=bw)
+                ins = bw + max(4, int(8 * scale))
+                if tw > 2 * ins + 4 and th > 2 * ins + 4:
+                    draw.rounded_rectangle(
+                        [ins, ins, tw - 1 - ins, th - 1 - ins],
+                        radius=max(0, rad - ins // 2),
+                        outline=(*border_rgb, 180),
+                        width=max(1, bw // 2),
+                    )
+            else:
+                if fill_a > 0:
+                    draw.rounded_rectangle([0, 0, tw - 1, th - 1], radius=rad, fill=(*fill_rgb, fill_a))
+                if border > 0 and layer.frame_style != "none":
+                    draw.rounded_rectangle(
+                        [0, 0, tw - 1, th - 1], radius=rad, outline=(*border_rgb, 235), width=border
+                    )
+
+            if layer.feather_px > 0:
+                card = _apply_rounded_and_feather(card, 0, int(layer.feather_px * scale))
+            if abs(layer.rotation) > 0.1:
+                card = card.rotate(layer.rotation, resample=Image.Resampling.BICUBIC, expand=True)
+            dx = int(canvas_w * layer.x_rel - card.width / 2)
+            dy = int(canvas_h * layer.y_rel - card.height / 2)
+            return card, dx, dy
+
+        # 2. TEXT-EBENE
         if layer.kind == "text":
             if not layer.text.strip():
                 return None
@@ -236,19 +370,21 @@ class LayerEngine:
             tmp = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
             draw = ImageDraw.Draw(tmp)
             bbox = draw.textbbox((0, 0), layer.text, font=font)
-            tw = max(10, bbox[2] - bbox[0] + 16)
-            th = max(10, bbox[3] - bbox[1] + 16)
+            tw = max(10, bbox[2] - bbox[0] + 20)
+            th = max(10, bbox[3] - bbox[1] + 20)
             card = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
             cdraw = ImageDraw.Draw(card)
             if layer.shadow:
-                cdraw.text((10, 10), layer.text, font=font, fill=(0, 0, 0, 150))
-            cdraw.text((8, 8), layer.text, font=font, fill=layer.text_color)
+                sa = max(30, min(255, int(layer.shadow_opacity * 255)))
+                cdraw.text((12, 12), layer.text, font=font, fill=(0, 0, 0, sa))
+            cdraw.text((10, 10), layer.text, font=font, fill=layer.text_color)
             if abs(layer.rotation) > 0.1:
                 card = card.rotate(layer.rotation, resample=Image.Resampling.BICUBIC, expand=True)
             dx = int(canvas_w * layer.x_rel - card.width / 2)
             dy = int(canvas_h * layer.y_rel - card.height / 2)
             return card, dx, dy
 
+        # 3. FOTO-EBENE
         path = layer.active_image_path()
         if path is None:
             return None
@@ -256,7 +392,11 @@ class LayerEngine:
         with Image.open(path) as raw:
             im = raw.convert("RGBA")
 
-        # Zuschnitt (normalized crop_box)
+        if layer.flip_h:
+            im = ImageOps.mirror(im)
+        if layer.flip_v:
+            im = ImageOps.flip(im)
+
         cl, ct, cr, cb = layer.crop_box
         cl = max(0.0, min(0.95, cl))
         ct = max(0.0, min(0.95, ct))
@@ -264,11 +404,13 @@ class LayerEngine:
         cb = max(ct + 0.05, min(1.0, cb))
         iw, ih = im.size
         im = im.crop((int(iw * cl), int(ih * ct), int(iw * cr), int(ih * cb)))
+        im = _apply_color_adjustments(im, layer)
 
+        effective_frame = "polaroid" if layer.polaroid_style else layer.frame_style
         target_w = max(24, int(canvas_w * layer.width_rel))
         if layer.height_rel is not None:
             target_h = max(24, int(canvas_h * layer.height_rel))
-        elif layer.polaroid_style:
+        elif effective_frame == "polaroid":
             target_h = int(target_w * 1.16)
         else:
             aspect = im.height / max(float(im.width), 1.0)
@@ -276,10 +418,12 @@ class LayerEngine:
 
         focus_map = {"center": (0.5, 0.5), "top": (0.5, 0.15), "bottom": (0.5, 0.85)}
         centering = focus_map.get(layer.crop_focus, (0.5, 0.5))
-
         is_cutout = layer.processed_path is not None and layer.processed_path.exists()
 
-        if layer.polaroid_style:
+        rad_px = max(0, int(layer.corner_radius * scale))
+        feather_px = max(0, int(layer.feather_px * scale))
+
+        if effective_frame == "polaroid":
             side_pad = max(8, int(target_w * 0.06))
             bot_pad = max(24, int(target_h * 0.18))
             pw = max(20, target_w - 2 * side_pad)
@@ -291,34 +435,68 @@ class LayerEngine:
                 draw = ImageDraw.Draw(card)
                 font = _load_font(max(10, int(bot_pad * 0.42)))
                 bbox = draw.textbbox((0, 0), layer.polaroid_caption.strip(), font=font)
-                tw = bbox[2] - bbox[0]
-                th = bbox[3] - bbox[1]
-                tx = (target_w - tw) // 2
-                ty = target_h - bot_pad + (bot_pad - th) // 2 - 2
+                tx = (target_w - (bbox[2] - bbox[0])) // 2
+                ty = target_h - bot_pad + (bot_pad - (bbox[3] - bbox[1])) // 2 - 2
                 draw.text((tx, ty), layer.polaroid_caption.strip(), font=font, fill="#1f2937")
+        elif effective_frame == "glass" and not is_cutout:
+            pad = max(10, int(18 * scale))
+            pw = max(20, target_w - 2 * pad)
+            ph = max(20, target_h - 2 * pad)
+            card = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(card)
+            draw.rounded_rectangle(
+                [0, 0, target_w - 1, target_h - 1],
+                radius=max(rad_px, int(16 * scale)),
+                fill=(255, 255, 255, 58),
+                outline=(255, 255, 255, 175),
+                width=max(2, int(2 * scale)),
+            )
+            fitted = ImageOps.fit(im, (pw, ph), method=Image.Resampling.LANCZOS, centering=centering)
+            fitted = _apply_rounded_and_feather(fitted, max(4, rad_px), 0)
+            card.paste(fitted, (pad, pad), fitted)
+        elif effective_frame == "double" and not is_cutout:
+            outer = max(6, int(max(layer.border_px, 8) * scale))
+            inner = max(3, int(6 * scale))
+            total_b = outer + inner
+            pw = max(20, target_w - 2 * total_b)
+            ph = max(20, target_h - 2 * total_b)
+            card = Image.new("RGBA", (target_w, target_h), layer.border_color)
+            draw = ImageDraw.Draw(card)
+            draw.rectangle(
+                [outer, outer, target_w - 1 - outer, target_h - 1 - outer],
+                outline="#1e293b",
+                width=max(1, int(2 * scale)),
+            )
+            fitted = ImageOps.fit(im, (pw, ph), method=Image.Resampling.LANCZOS, centering=centering)
+            card.paste(fitted, (total_b, total_b), fitted)
         else:
-            border = 0 if is_cutout else max(0, int(layer.border_px * scale))
+            border = 0 if (is_cutout or effective_frame == "none") else max(0, int(layer.border_px * scale))
             inner_w = max(20, target_w - 2 * border)
             inner_h = max(20, target_h - 2 * border)
-            fitted = ImageOps.fit(
-                im, (inner_w, inner_h), method=Image.Resampling.LANCZOS, centering=centering
-            )
+            fitted = ImageOps.fit(im, (inner_w, inner_h), method=Image.Resampling.LANCZOS, centering=centering)
             if border > 0:
                 card = Image.new("RGBA", (target_w, target_h), layer.border_color)
                 card.paste(fitted, (border, border), fitted)
             else:
                 card = fitted
 
-        if layer.shadow and not is_cutout:
-            spad = max(8, int(20 * scale))
+        # Abgerundete Ecken & weiche Kanten (Transparenz-Effekt)
+        if not is_cutout and (rad_px > 0 or feather_px > 0):
+            card = _apply_rounded_and_feather(card, rad_px, feather_px)
+
+        if layer.shadow and not is_cutout and feather_px == 0:
+            blur_r = max(2, int(layer.shadow_blur * scale))
+            spad = max(8, blur_r * 2 + int(8 * scale))
             shadow = Image.new("RGBA", (card.width + 2 * spad, card.height + 2 * spad), (0, 0, 0, 0))
             sdraw = ImageDraw.Draw(shadow)
             off = max(2, int(6 * scale))
-            sdraw.rectangle(
+            sa = max(20, min(220, int(layer.shadow_opacity * 255)))
+            sdraw.rounded_rectangle(
                 [spad + off, spad + off, spad + card.width + off, spad + card.height + off],
-                fill=(0, 0, 0, 115),
+                radius=rad_px,
+                fill=(0, 0, 0, sa),
             )
-            shadow = shadow.filter(ImageFilter.GaussianBlur(radius=max(2.0, 8.0 * scale)))
+            shadow = shadow.filter(ImageFilter.GaussianBlur(radius=float(blur_r)))
             shadow.paste(card, (spad, spad), card)
             card = shadow
 
@@ -338,7 +516,6 @@ class LayerEngine:
         opacity: float,
         blend_mode: str,
     ) -> Image.Image:
-        # Place overlay onto full-size transparent canvas for safe clipping & blending
         full_ov = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
         full_ov.paste(overlay, (dest_x, dest_y), overlay)
 

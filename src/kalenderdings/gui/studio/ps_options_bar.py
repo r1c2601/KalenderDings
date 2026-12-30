@@ -5,18 +5,23 @@ from collections.abc import Callable
 from tkinter import ttk
 
 from kalenderdings.core.renderer.collage_engine import COLLAGE_LAYOUTS
+from kalenderdings.core.renderer.studio_templates import STUDIO_TEMPLATES
 from kalenderdings.gui.theme import PALETTE
 
 
 class PSOptionsBar(tk.Frame):
-    """Horizontale Photoshop-Optionsleiste direkt oben im Studio."""
+    """Horizontale Photoshop-Optionsleiste oben: Werkzeug-Badge, Studio-Vorlagen, Layouts, Zoom, Raster, Undo/Redo, Vollbild, ⚙."""
 
     def __init__(
         self,
         parent: tk.Misc,
+        on_apply_template: Callable[[str], None],
         on_apply_layout: Callable[[str], None],
-        on_quick_prop_change: Callable[[], None],
+        on_zoom_change: Callable[[str], None],
+        on_grid_toggle: Callable[[bool], None],
         on_undo: Callable[[], None],
+        on_redo: Callable[[], None],
+        on_toggle_fullscreen: Callable[[], None],
         on_open_settings: Callable[[], None],
     ) -> None:
         super().__init__(
@@ -24,79 +29,84 @@ class PSOptionsBar(tk.Frame):
             bg=PALETTE["bg_card"],
             highlightbackground=PALETTE["border"],
             highlightthickness=1,
-            padx=10,
-            pady=6,
+            padx=8,
+            pady=5,
         )
+        self.on_apply_template = on_apply_template
         self.on_apply_layout = on_apply_layout
-        self.on_quick_prop_change = on_quick_prop_change
-        self._syncing = False
+        self.on_zoom_change = on_zoom_change
+        self.on_grid_toggle = on_grid_toggle
 
-        self.var_tool_badge = tk.StringVar(value="↖ Verschieben (V)")
-        self.var_border = tk.IntVar(value=8)
-        self.var_shadow = tk.BooleanVar(value=True)
-        self.var_polaroid = tk.BooleanVar(value=False)
+        self.var_tool_badge = tk.StringVar(value="↖ Schieben (V)")
+        self.var_zoom = tk.StringVar(value="Einpassen")
+        self.var_grid = tk.BooleanVar(value=False)
 
-        # Aktives Werkzeug-Badge
         tk.Label(
             self,
             textvariable=self.var_tool_badge,
             bg="#143336",
             fg=PALETTE["teal_bright"],
             font=("Segoe UI", 8, "bold"),
-            padx=8,
-            pady=3,
-        ).pack(side=tk.LEFT, padx=(0, 12))
+            padx=7,
+            pady=2,
+        ).pack(side=tk.LEFT, padx=(0, 8))
 
-        # Layout-Preset Schnellwahl
-        tk.Label(self, text="Layout:", bg=PALETTE["bg_card"], fg=PALETTE["fg_secondary"], font=("Segoe UI", 8)).pack(
-            side=tk.LEFT, padx=(0, 4)
+        # 1-Klick Studio-Vorlagen
+        tk.Label(self, text="Vorlage:", bg=PALETTE["bg_card"], fg=PALETTE["fg_secondary"], font=("Segoe UI", 8)).pack(
+            side=tk.LEFT, padx=(0, 3)
         )
-        layout_labels = [f"{k} | {v}" for k, v in COLLAGE_LAYOUTS.items()]
-        self.var_layout_display = tk.StringVar(value=layout_labels[0])
+        tpl_labels = [f"{k} | {v}" for k, v in STUDIO_TEMPLATES.items()]
+        self.var_tpl_display = tk.StringVar(value=tpl_labels[0])
         ttk.Combobox(
-            self, textvariable=self.var_layout_display, values=layout_labels, state="readonly", width=26
-        ).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(self, text="Anwenden", command=self._emit_layout).pack(side=tk.LEFT, padx=(0, 14))
-
-        # Schnelle Ebenen-Optionen
-        tk.Label(self, text="Rahmen:", bg=PALETTE["bg_card"], fg=PALETTE["fg_secondary"], font=("Segoe UI", 8)).pack(
-            side=tk.LEFT, padx=(0, 4)
-        )
-        ttk.Spinbox(
-            self, from_=0, to=30, textvariable=self.var_border, width=4, command=self._emit_prop
-        ).pack(side=tk.LEFT, padx=(0, 10))
-
-        ttk.Checkbutton(self, text="Schatten", variable=self.var_shadow, command=self._emit_prop).pack(
-            side=tk.LEFT, padx=(0, 8)
-        )
-        ttk.Checkbutton(self, text="Polaroid", variable=self.var_polaroid, command=self._emit_prop).pack(
-            side=tk.LEFT, padx=(0, 8)
+            self, textvariable=self.var_tpl_display, values=tpl_labels, state="readonly", width=24
+        ).pack(side=tk.LEFT, padx=(0, 3))
+        ttk.Button(self, text="Starten", style="Coral.TButton", command=self._emit_template).pack(
+            side=tk.LEFT, padx=(0, 10)
         )
 
-        # Rechts: Zahnrad & Rückgängig
+        # Layout-Preset
+        tk.Label(self, text="Raster:", bg=PALETTE["bg_card"], fg=PALETTE["fg_secondary"], font=("Segoe UI", 8)).pack(
+            side=tk.LEFT, padx=(0, 3)
+        )
+        lay_labels = [f"{k} | {v}" for k, v in COLLAGE_LAYOUTS.items()]
+        self.var_layout_display = tk.StringVar(value=lay_labels[0])
+        ttk.Combobox(
+            self, textvariable=self.var_layout_display, values=lay_labels, state="readonly", width=19
+        ).pack(side=tk.LEFT, padx=(0, 3))
+        ttk.Button(self, text="OK", width=3, command=self._emit_layout).pack(side=tk.LEFT, padx=(0, 10))
+
+        # Zoom & Hilfslinien
+        cmb_z = ttk.Combobox(
+            self,
+            textvariable=self.var_zoom,
+            values=["Einpassen", "50%", "75%", "100%", "150%"],
+            state="readonly",
+            width=9,
+        )
+        cmb_z.pack(side=tk.LEFT, padx=(0, 6))
+        cmb_z.bind("<<ComboboxSelected>>", lambda _e: self.on_zoom_change(self.var_zoom.get()))
+
+        ttk.Checkbutton(
+            self, text="Hilfslinien", variable=self.var_grid, command=lambda: self.on_grid_toggle(self.var_grid.get())
+        ).pack(side=tk.LEFT, padx=(0, 6))
+
+        # Rechts: ⚙, Vollbild, Redo, Undo
         ttk.Button(self, text="⚙", style="Gear.TButton", width=3, command=on_open_settings).pack(
-            side=tk.RIGHT, padx=(6, 0)
+            side=tk.RIGHT, padx=(4, 0)
         )
-        ttk.Button(self, text="↶ Strg+Z", command=on_undo).pack(side=tk.RIGHT)
+        ttk.Button(self, text="⛶ F11", width=6, command=on_toggle_fullscreen).pack(side=tk.RIGHT, padx=(4, 0))
+        ttk.Button(self, text="↷", width=3, command=on_redo).pack(side=tk.RIGHT, padx=(2, 0))
+        ttk.Button(self, text="↶", width=3, command=on_undo).pack(side=tk.RIGHT)
 
     def set_tool_badge(self, label: str) -> None:
         self.var_tool_badge.set(label)
 
-    def sync_layer_quick_props(self, border_px: int, shadow: bool, polaroid: bool) -> None:
-        self._syncing = True
-        try:
-            self.var_border.set(int(border_px))
-            self.var_shadow.set(bool(shadow))
-            self.var_polaroid.set(bool(polaroid))
-        finally:
-            self._syncing = False
-
     def current_layout_key(self) -> str:
         return self.var_layout_display.get().split("|", 1)[0].strip()
 
+    def _emit_template(self) -> None:
+        key = self.var_tpl_display.get().split("|", 1)[0].strip()
+        self.on_apply_template(key)
+
     def _emit_layout(self) -> None:
         self.on_apply_layout(self.current_layout_key())
-
-    def _emit_prop(self) -> None:
-        if not self._syncing:
-            self.on_quick_prop_change()
