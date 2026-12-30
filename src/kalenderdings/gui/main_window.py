@@ -21,6 +21,8 @@ from kalenderdings.core.ai_providers import (
 from kalenderdings.core.calendar_engine import CalendarEngine
 from kalenderdings.core.holiday_provider import BUNDESLAENDER
 from kalenderdings.core.models import (
+    BACK_PAGE_STYLES,
+    VACATION_MATRIX_POSITIONS,
     AIStyleConfig,
     CalendarTemplate,
     CalendarType,
@@ -81,6 +83,8 @@ class KalenderDingsApp(tk.Tk):
         self.current_events: list[CustomEvent] = []
         self.current_events_name: str | None = None
         self.month_images: dict[int, Path] = {}  # 0 = Deckblatt, 1..12 = Monate
+        self.back_images: dict[int, Path] = {}  # Rückseitenbilder (0 = Deckblatt, 1..12 = Monate)
+        self.month_back_styles: dict[str, str] = {}
         self._preview_photo: ImageTk.PhotoImage | None = None
         self._provider_map: dict[str, dict[str, Any]] = {}
         self._month_buttons: dict[int, ttk.Button] = {}
@@ -114,7 +118,11 @@ class KalenderDingsApp(tk.Tk):
         self.var_cover_title = tk.StringVar(value="Mein Jahreskalender")
         self.var_show_holidays = tk.BooleanVar(value=True)
         self.var_show_vacations = tk.BooleanVar(value=True)
+        self.var_duplex = tk.BooleanVar(value=True)
+        self.var_side = tk.StringVar(value="front")  # "front" | "back"
+        self.var_back_style = tk.StringVar(value="notes_lined")
         self.var_matrix_back = tk.BooleanVar(value=bool(pr.get("vacation_matrix_back_cover", True)))
+        self.var_matrix_pos = tk.StringVar(value="after_cover")
         self.var_provider_display = tk.StringVar(value="")
         self.var_style = tk.StringVar(value="fotorealistisch")
         self.var_status = tk.StringVar(value="● Bereit – Deckblatt oder Monat wählen und loslegen.")
@@ -295,12 +303,48 @@ class KalenderDingsApp(tk.Tk):
             lf_reg, text="Schulferien markieren", variable=self.var_show_vacations, command=self._refresh_preview
         ).pack(anchor=tk.W)
         ttk.Checkbutton(
-            lf_reg, text="Ferien-Matrix auf Rückseite (40°)", variable=self.var_matrix_back
+            lf_reg, text="40°-Ferien-Matrix (Vorne auf Sichtseite)", variable=self.var_matrix_back
         ).pack(anchor=tk.W)
+
+        pos_row = ttk.Frame(lf_reg, style="Card.TFrame")
+        pos_row.pack(fill=tk.X, pady=(2, 4))
+        ttk.Label(pos_row, text="Matrix:", style="Muted.TLabel").pack(side=tk.LEFT, padx=(0, 4))
+        pos_labels = [f"{k} | {v}" for k, v in VACATION_MATRIX_POSITIONS.items()]
+        self.var_matrix_pos_display = tk.StringVar(value=pos_labels[0])
+        cmb_mpos = ttk.Combobox(pos_row, textvariable=self.var_matrix_pos_display, values=pos_labels, state="readonly")
+        cmb_mpos.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        cmb_mpos.bind("<<ComboboxSelected>>", self._on_matrix_pos_change)
+
+        # Rückseiten-Steuerung (Duplex)
+        ttk.Separator(lf_reg, orient=tk.HORIZONTAL).pack(fill=tk.X, pady=5)
+        ttk.Checkbutton(
+            lf_reg, text="Rückseiten drucken (Duplex)", variable=self.var_duplex, command=self._refresh_preview
+        ).pack(anchor=tk.W)
+
+        bs_row = ttk.Frame(lf_reg, style="Card.TFrame")
+        bs_row.pack(fill=tk.X, pady=(2, 0))
+        back_labels = [f"{k} | {v}" for k, v in BACK_PAGE_STYLES.items()]
+        self.var_back_style_display = tk.StringVar(value=back_labels[1])
+        cmb_bs = ttk.Combobox(bs_row, textvariable=self.var_back_style_display, values=back_labels, state="readonly")
+        cmb_bs.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
+        cmb_bs.bind("<<ComboboxSelected>>", self._on_back_style_selected)
+        ttk.Button(bs_row, text="Alle", width=4, command=self._apply_back_style_all).pack(side=tk.RIGHT)
 
     def _build_center_preview(self, parent: ttk.Frame) -> None:
         self.center_frame = ttk.LabelFrame(parent, text="Live-Vorschau", padding=10)
         self.center_frame.grid(row=0, column=1, sticky=tk.NSEW, padx=4)
+
+        side_bar = ttk.Frame(self.center_frame, style="Card.TFrame")
+        side_bar.pack(fill=tk.X, pady=(0, 6))
+        self.btn_side_front = ttk.Button(
+            side_bar, text="📄  Vorderseite", style="MonthActive.TButton", command=lambda: self._select_side("front")
+        )
+        self.btn_side_front.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
+        self.btn_side_back = ttk.Button(
+            side_bar, text="🔁  Rückseite (Duplex)", style="Month.TButton", command=lambda: self._select_side("back")
+        )
+        self.btn_side_back.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(3, 0))
+
         self.canvas = tk.Canvas(self.center_frame, bg="#0b0f15", highlightthickness=0)
         self.canvas.pack(fill=tk.BOTH, expand=True)
         self.canvas.bind("<Configure>", lambda _e: self._refresh_preview())
@@ -402,7 +446,42 @@ class KalenderDingsApp(tk.Tk):
 
     def _select_month(self, month: int) -> None:
         self.var_month.set(month)
+        self._sync_back_style_dropdown()
         self._update_month_pills()
+        self._refresh_preview()
+
+    def _select_side(self, side: str) -> None:
+        self.var_side.set(side)
+        self.btn_side_front.configure(style="MonthActive.TButton" if side == "front" else "Month.TButton")
+        self.btn_side_back.configure(style="MonthActive.TButton" if side == "back" else "Month.TButton")
+        self._sync_back_style_dropdown()
+        self._refresh_preview()
+
+    def _on_matrix_pos_change(self, _e=None) -> None:
+        key = self.var_matrix_pos_display.get().split("|", 1)[0].strip()
+        self.var_matrix_pos.set(key)
+
+    def _sync_back_style_dropdown(self) -> None:
+        m = self.var_month.get()
+        style_key = self.month_back_styles.get(str(m), self.var_back_style.get())
+        for k, v in BACK_PAGE_STYLES.items():
+            if k == style_key:
+                self.var_back_style_display.set(f"{k} | {v}")
+                break
+
+    def _on_back_style_selected(self, _e=None) -> None:
+        key = self.var_back_style_display.get().split("|", 1)[0].strip()
+        m = self.var_month.get()
+        self.month_back_styles[str(m)] = key
+        self.var_duplex.set(True)
+        self._refresh_preview()
+
+    def _apply_back_style_all(self) -> None:
+        key = self.var_back_style_display.get().split("|", 1)[0].strip()
+        self.var_back_style.set(key)
+        self.month_back_styles.clear()
+        self.var_duplex.set(True)
+        self.var_status.set(f"● Rückseiten-Stil '{BACK_PAGE_STYLES.get(key, key)}' für alle Monate gesetzt.")
         self._refresh_preview()
 
     def _update_month_pills(self) -> None:
@@ -432,6 +511,9 @@ class KalenderDingsApp(tk.Tk):
             calendar_type=CalendarType(self.var_cal_type.get()),
             paper_format=PaperFormat(self.var_format.get()),
             orientation=Orientation(self.var_orientation.get()),
+            duplex=bool(self.var_duplex.get()),
+            back_page_style=self.var_back_style.get(),
+            month_back_styles=dict(self.month_back_styles),
             bleed_mm=float(self.var_bleed.get()),
             theme=self.var_theme.get(),
             layout_style=self.var_layout_style.get(),
@@ -441,6 +523,7 @@ class KalenderDingsApp(tk.Tk):
             show_holidays=bool(self.var_show_holidays.get()),
             show_school_holidays=bool(self.var_show_vacations.get()),
             vacation_matrix_back_cover=bool(self.var_matrix_back.get()),
+            vacation_matrix_position=self.var_matrix_pos.get(),
             vacation_matrix_rotation_deg=40.0,
             events_file=self.current_events_name,
             ai_style=AIStyleConfig(
@@ -458,8 +541,10 @@ class KalenderDingsApp(tk.Tk):
         tpl = self._current_template()
         month = self.var_month.get()
         year = self.var_year.get()
+        side = self.var_side.get()
+        side_lbl = "Rückseite" if side == "back" else "Vorderseite"
         self.center_frame.configure(
-            text=f"Live-Vorschau – {MONTH_SHORT_DE[month]} {year} ({LAYOUT_STYLE_LABELS.get(tpl.layout_style, tpl.layout_style)})"
+            text=f"Live-Vorschau – {MONTH_SHORT_DE[month]} {year} • {side_lbl}"
         )
 
         is_landscape = tpl.orientation == Orientation.LANDSCAPE
@@ -491,8 +576,24 @@ class KalenderDingsApp(tk.Tk):
         img_w = page_w - 2 * margin
         img_path = self.month_images.get(month)
 
+        # --- Vorschau-Modus 0: RÜCKSEITE (wenn Rückseite gewählt) ---
+        if side == "back":
+            b_style = tpl.effective_back_style(month) if month > 0 else self.month_back_styles.get("0", "blank")
+            self._draw_back_preview(
+                x0=x0,
+                y0=y0,
+                page_w=page_w,
+                page_h=page_h,
+                margin=margin,
+                month=month,
+                year=year,
+                tpl=tpl,
+                style=b_style,
+                is_dark=is_dark,
+                fg=fg,
+            )
         # --- Vorschau-Modus A: DECKBLATT (Monat 0) ---
-        if month == 0:
+        elif month == 0:
             img_h = page_h * 0.60
             self._draw_preview_image(img_path, img_x0, img_y0, img_w, img_h, month, year, is_dark)
             accent_y = img_y0 + img_h + page_h * 0.04
@@ -683,6 +784,110 @@ class KalenderDingsApp(tk.Tk):
             font=("Segoe UI", 9),
         )
 
+
+    def _draw_back_preview(
+        self,
+        x0: float,
+        y0: float,
+        page_w: float,
+        page_h: float,
+        margin: float,
+        month: int,
+        year: int,
+        tpl: CalendarTemplate,
+        style: str,
+        is_dark: bool,
+        fg: str,
+    ) -> None:
+        ix0 = x0 + margin
+        iy0 = y0 + margin * 1.2
+        iw = page_w - 2 * margin
+        ih = page_h - 2.4 * margin
+        line_col = "#334155" if is_dark else "#d1d5db"
+
+        if style == "blank":
+            self.canvas.create_rectangle(x0, y0, x0 + page_w, y0 + page_h, fill="#ffffff", outline=PALETTE["border"], width=2)
+            self.canvas.create_text(
+                x0 + page_w / 2,
+                y0 + page_h / 2,
+                text="Leere Rückseite (Weiß)\nOptimal für sauberen Duplex-Druck",
+                fill="#64748b",
+                justify=tk.CENTER,
+                font=("Segoe UI", 9),
+            )
+            return
+
+        if style == "custom_image":
+            self._draw_preview_image(self.back_images.get(month), ix0, iy0, iw, ih, month, year, is_dark)
+            return
+
+        # Kopfzeile
+        self.canvas.create_text(
+            ix0,
+            iy0 + 8,
+            anchor=tk.W,
+            text=f"{MONTH_SHORT_DE[month].upper()} {year} – {BACK_PAGE_STYLES.get(style, style)}",
+            fill=fg,
+            font=("Segoe UI", max(8, int(page_w * 0.028)), "bold"),
+        )
+        accent_y = iy0 + 22
+        self.canvas.create_line(ix0, accent_y, ix0 + iw, accent_y, fill=PALETTE["teal"], width=2)
+        ay0 = accent_y + 10
+        ay1 = y0 + page_h - margin
+
+        if style == "notes_lined":
+            step = max(12, int((ay1 - ay0) / 18))
+            y = ay0 + step
+            while y < ay1:
+                self.canvas.create_line(ix0, y, ix0 + iw, y, fill=line_col)
+                y += step
+        elif style == "notes_grid":
+            step = max(12, int(iw / 16))
+            x = ix0
+            while x <= ix0 + iw:
+                self.canvas.create_line(x, ay0, x, ay1, fill=line_col)
+                x += step
+            y = ay0
+            while y <= ay1:
+                self.canvas.create_line(ix0, y, ix0 + iw, y, fill=line_col)
+                y += step
+        elif style == "notes_dots":
+            step = max(12, int(iw / 16))
+            y = ay0 + 4
+            while y <= ay1:
+                x = ix0 + 4
+                while x <= ix0 + iw:
+                    self.canvas.create_oval(x - 1, y - 1, x + 1, y + 1, fill=line_col, outline=line_col)
+                    x += step
+                y += step
+        elif style == "summary_checklist":
+            mid = ix0 + iw * 0.48
+            self.canvas.create_rectangle(ix0, ay0, mid - 4, ay1, outline=line_col)
+            self.canvas.create_rectangle(mid + 4, ay0, ix0 + iw, ay1, outline=line_col)
+            self.canvas.create_text(
+                ix0 + 6, ay0 + 10, anchor=tk.W, text="Termine & Feiertage", fill=PALETTE["teal"], font=("Segoe UI", 8, "bold")
+            )
+            self.canvas.create_text(
+                mid + 10, ay0 + 10, anchor=tk.W, text="Checkliste / To-dos", fill=PALETTE["teal"], font=("Segoe UI", 8, "bold")
+            )
+            if month > 0:
+                vacations = self.vacation_provider.get_vacations(year, allow_online=False)
+                entries = self.calendar_engine.build_month(year, month, tpl, custom_events=self.current_events, vacations=vacations, compact_events=True)
+                ey = ay0 + 26
+                for e in entries:
+                    if e.holiday_name and ey < ay1 - 8:
+                        self.canvas.create_text(ix0 + 6, ey, anchor=tk.W, text=f"{e.date.day:02d}.{e.date.month:02d}. {e.holiday_name[:16]}", fill="#ef4444", font=("Segoe UI", 7))
+                        ey += 13
+                    for ev in e.custom_events:
+                        if ey < ay1 - 8:
+                            self.canvas.create_text(ix0 + 6, ey, anchor=tk.W, text=f"{e.date.day:02d}.{e.date.month:02d}. {ev[:16]}", fill=fg, font=("Segoe UI", 7))
+                            ey += 13
+            ty = ay0 + 26
+            while ty < ay1 - 10:
+                self.canvas.create_rectangle(mid + 10, ty - 4, mid + 17, ty + 3, outline=line_col)
+                self.canvas.create_line(mid + 22, ty + 3, ix0 + iw - 8, ty + 3, fill=line_col)
+                ty += 16
+
     def _load_template(self, silent: bool = False) -> None:
         name = self.var_template_name.get().strip()
         if not name:
@@ -697,6 +902,11 @@ class KalenderDingsApp(tk.Tk):
         self.var_orientation.set(tpl.orientation.value)
         self.var_cal_type.set(tpl.calendar_type.value)
         self.var_layout_style.set(tpl.layout_style)
+        self.var_duplex.set(tpl.duplex)
+        self.var_back_style.set(tpl.back_page_style)
+        self.month_back_styles = dict(tpl.month_back_styles)
+        self.var_matrix_pos.set(tpl.vacation_matrix_position)
+        self._sync_back_style_dropdown()
         self.var_bleed.set(tpl.bleed_mm)
         self.var_theme.set(tpl.theme)
         self.var_include_cover.set(tpl.include_cover_page)
@@ -765,8 +975,15 @@ class KalenderDingsApp(tk.Tk):
         )
         if path:
             month = self.var_month.get()
-            self.month_images[month] = Path(path)
-            self.var_status.set(f"● Foto für {MONTH_SHORT_DE[month]} gesetzt.")
+            if self.var_side.get() == "back":
+                self.back_images[month] = Path(path)
+                self.month_back_styles[str(month)] = "custom_image"
+                self.var_duplex.set(True)
+                self._sync_back_style_dropdown()
+                self.var_status.set(f"● Rückseiten-Foto für {MONTH_SHORT_DE[month]} gesetzt.")
+            else:
+                self.month_images[month] = Path(path)
+                self.var_status.set(f"● Foto für {MONTH_SHORT_DE[month]} gesetzt.")
             self._refresh_preview()
 
     def _paste_clipboard_image(self) -> None:
@@ -778,10 +995,19 @@ class KalenderDingsApp(tk.Tk):
         if isinstance(clip, Image.Image):
             month = self.var_month.get()
             year = self.var_year.get()
-            out = self.app_data_dir / "images" / f"clipboard_{year}_{month:02d}.png"
-            clip.convert("RGB").save(out, format="PNG")
-            self.month_images[month] = out
-            self.var_status.set(f"● Bild aus Zwischenablage für {MONTH_SHORT_DE[month]} eingefügt.")
+            side = self.var_side.get()
+            suffix = "_back" if side == "back" else ""
+            out = self.app_data_dir / "images" / f"clipboard_{year}_{month:02d}{suffix}.png"
+            clip.convert("RGBA").save(out, format="PNG")
+            if side == "back":
+                self.back_images[month] = out
+                self.month_back_styles[str(month)] = "custom_image"
+                self.var_duplex.set(True)
+                self._sync_back_style_dropdown()
+                self.var_status.set(f"● Rückseiten-Bild aus Zwischenablage für {MONTH_SHORT_DE[month]} eingefügt.")
+            else:
+                self.month_images[month] = out
+                self.var_status.set(f"● Bild aus Zwischenablage für {MONTH_SHORT_DE[month]} eingefügt.")
             self._refresh_preview()
         else:
             messagebox.showinfo(
@@ -793,10 +1019,18 @@ class KalenderDingsApp(tk.Tk):
     def _open_collage_dialog(self) -> None:
         month = self.var_month.get()
         year = self.var_year.get()
+        side = self.var_side.get()
 
         def _on_apply(collage_path: Path) -> None:
-            self.month_images[month] = collage_path
-            self.var_status.set(f"● Studio-Collage für {MONTH_SHORT_DE[month]} übernommen & gespeichert.")
+            if side == "back":
+                self.back_images[month] = collage_path
+                self.month_back_styles[str(month)] = "custom_image"
+                self.var_duplex.set(True)
+                self._sync_back_style_dropdown()
+                self.var_status.set(f"● Studio-Rückseite für {MONTH_SHORT_DE[month]} übernommen & gespeichert.")
+            else:
+                self.month_images[month] = collage_path
+                self.var_status.set(f"● Studio-Collage für {MONTH_SHORT_DE[month]} übernommen & gespeichert.")
             self._refresh_preview()
 
         CollageDialog(
@@ -808,11 +1042,15 @@ class KalenderDingsApp(tk.Tk):
             month=month,
             on_apply=_on_apply,
             on_settings_changed=self._reload_providers,
+            side=side,
         )
 
     def _clear_month_image(self) -> None:
         month = self.var_month.get()
-        self.month_images.pop(month, None)
+        if self.var_side.get() == "back":
+            self.back_images.pop(month, None)
+        else:
+            self.month_images.pop(month, None)
         self._refresh_preview()
 
     def _generate_ai_image(self) -> None:
@@ -878,8 +1116,15 @@ class KalenderDingsApp(tk.Tk):
             messagebox.showerror("KI-Fehler", error, parent=self)
             return
         if path:
-            self.month_images[month] = path
-            self.var_status.set(f"● KI-Bild für {MONTH_SHORT_DE[month]} gespeichert.")
+            if self.var_side.get() == "back":
+                self.back_images[month] = path
+                self.month_back_styles[str(month)] = "custom_image"
+                self.var_duplex.set(True)
+                self._sync_back_style_dropdown()
+                self.var_status.set(f"● KI-Rückseite für {MONTH_SHORT_DE[month]} gespeichert.")
+            else:
+                self.month_images[month] = path
+                self.var_status.set(f"● KI-Bild für {MONTH_SHORT_DE[month]} gespeichert.")
             self._refresh_preview()
 
     def _export_pdf(self) -> None:
@@ -914,6 +1159,7 @@ class KalenderDingsApp(tk.Tk):
                     output_path=out_path,
                     month_images=self.month_images,
                     vacations=vacations,
+                    back_images=self.back_images,
                 )
                 self.after(0, lambda: self._on_pdf_done(out_path, None))
             except Exception as exc:

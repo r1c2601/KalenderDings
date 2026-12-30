@@ -96,7 +96,7 @@ class PSRightDock(ttk.Frame):
         ttk.Label(t_pos, text="Größe / Dreh°:", style="Card.TLabel").grid(row=1, column=0, sticky=tk.W, pady=2)
         sr = ttk.Frame(t_pos, style="Card.TFrame")
         sr.grid(row=1, column=1, sticky=tk.EW, pady=2)
-        ttk.Spinbox(sr, from_=10, to=150, textvariable=self.var_scale, width=5, command=self._emit_prop).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Spinbox(sr, from_=10, to=260, textvariable=self.var_scale, width=5, command=self._emit_prop).pack(side=tk.LEFT, padx=(0, 4))
         ttk.Spinbox(sr, from_=-180, to=180, textvariable=self.var_rot, width=5, command=self._emit_prop).pack(side=tk.LEFT)
 
         fl = ttk.Frame(t_pos, style="Card.TFrame")
@@ -311,7 +311,7 @@ class PSRightDock(ttk.Frame):
             self.var_blend.set(lay.blend_mode)
             self.var_x.set(int(lay.x_rel * 100))
             self.var_y.set(int(lay.y_rel * 100))
-            self.var_scale.set(int(lay.width_rel * 100))
+            self.var_scale.set(int(lay.font_size) if lay.kind == "text" else int(lay.width_rel * 100))
             self.var_rot.set(int(lay.rotation))
             self.var_caption.set(lay.text if lay.kind == "text" else lay.polaroid_caption)
 
@@ -335,7 +335,14 @@ class PSRightDock(ttk.Frame):
         lay.blend_mode = self.var_blend.get()
         lay.x_rel = max(0.0, min(1.0, self.var_x.get() / 100.0))
         lay.y_rel = max(0.0, min(1.0, self.var_y.get() / 100.0))
-        lay.width_rel = max(0.08, min(1.5, self.var_scale.get() / 100.0))
+        if lay.kind == "text":
+            lay.font_size = max(12, min(260, int(self.var_scale.get())))
+        else:
+            new_w = max(0.06, min(1.5, self.var_scale.get() / 100.0))
+            if lay.height_rel is not None and lay.width_rel > 0.01:
+                ratio = new_w / lay.width_rel
+                lay.height_rel = max(0.05, min(1.5, lay.height_rel * ratio))
+            lay.width_rel = new_w
         lay.rotation = float(self.var_rot.get())
         if lay.kind == "text":
             lay.text = self.var_caption.get()

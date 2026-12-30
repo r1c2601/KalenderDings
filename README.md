@@ -1,8 +1,14 @@
-# KalenderDings v0.8.2
+# KalenderDings v0.9.0
 
 Desktop-Kalendergenerator für **A4 bis A0** im ultrachicken Darkmode – mit eigenem **Flieger-Tauben-Logo (`kalenderdings.ico` + `kalenderpiep.png`)**, 3-Sekunden-Splashscreen, voll maximier- & ablegbarem **Photoshop-Studio**, Transparenz-/Frame-Effekten, Studio-Vorlagen und 14-Seiten-PDF.
 
-## Hotfix v0.8.2
+## Neu in v0.9.0
+- **Photoshop-Schachbrett ab Start:** Neue Studio-Blätter starten ab sofort automatisch auf transparentem Hintergrund (klassisches Schachbrettmuster in der Vorschau, verlustfreies RGBA-PNG beim Export).
+- **Echte Rückseiten für jedes Kalenderblatt (Duplex):** Im Hauptfenster direkt zwischen **📄 Vorderseite** und **🔁 Rückseite** umschalten – mit 6 wählbaren Varianten (global oder pro Monat):
+  - *Leer / Weiß (Duplex-Schutz)*, *Notizen & Ziele (Liniert)*, *Kariert (5mm-Karo)*, *Punktraster (Bullet-Journal)*, *Monats-Übersicht & Checkliste* (zeigt automatisch Feiertage & eigene Termine des Monats + To-do-Kästchen) und *Frei gestaltbar* (eigenes Foto, KI-Bild oder eigenes Studio-Projekt).
+- **40°-Schulferien-Matrix „vorne drauf“:** Die Ferien-Matrix liegt jetzt auf einer echten **Sichtseite (Vorderseite)** – wahlweise direkt nach dem Deckblatt oder vorne auf dem Schlussblatt, statt verdeckt an der Wand.
+
+## Highlights aus v0.8.2
 - **Studio-Startfehler behoben:** Falsch übergebenes Keyword-Argument in `PSToolbar(...)` entfernt, wodurch Toolbar, Arbeitsfläche und rechtes Dock jetzt wieder vollständig erscheinen.
 - **Automatische Bildschirm-Anpassung:** Hauptfenster und Studio passen ihre Startgröße jetzt automatisch an die Bildschirmauflösung/DPI-Skalierung an, sodass rechts keine Buttons mehr abgeschnitten werden.
 - **Neuer Signatur-Test:** Prüft alle Studio-Konstruktor-Aufrufe automatisch in `pytest`.

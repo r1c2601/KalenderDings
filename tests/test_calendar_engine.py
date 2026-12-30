@@ -357,3 +357,91 @@ def test_v082_studio_constructor_signatures_match_calls() -> None:
                     f"{node.func.id} erhält unbekanntes Argument '{kw.arg}' (erlaubt: {sorted(valid_params)})"
                 )
     assert found == set(targets.keys())
+
+
+def test_v090_checkerboard_default_back_pages_and_front_matrix(tmp_path) -> None:
+    import re
+    from PIL import Image
+
+    from kalenderdings.core.models import BACK_PAGE_STYLES, VACATION_MATRIX_POSITIONS
+    from kalenderdings.core.renderer.layer_engine import LayerDocument
+    from kalenderdings.core.renderer.project_store import StudioProjectStore
+    from kalenderdings.core.settings_store import SettingsStore
+
+    # 1. Standard-Textur für neue Studio-Blätter ist ab Start "transparent" (Schachbrett)
+    cfg = SettingsStore(tmp_path / "settings.json").load()
+    assert cfg["collage"]["default_texture"] == "transparent"
+
+    # 2. ProjectStore trennt Vorder- und Rückseiten-Projekte sauber
+    store = StudioProjectStore(tmp_path / "projects")
+    front_doc = LayerDocument(bg_transparent=True, bg_texture="transparent")
+    back_doc = LayerDocument(bg_transparent=False, bg_texture="wood")
+    store.save(2027, 3, front_doc, side="front")
+    store.save(2027, 3, back_doc, side="back")
+    assert store.load(2027, 3, side="front").bg_transparent is True
+    assert store.load(2027, 3, side="back").bg_texture == "wood"
+
+    # 3. Duplex-PDF mit allen 6 Rückseiten-Varianten + 40°-Ferienmatrix vorne nach Deckblatt
+    back_img = tmp_path / "back_photo.png"
+    Image.new("RGBA", (300, 200), (20, 184, 166, 200)).save(back_img)
+
+    styles_list = list(BACK_PAGE_STYLES.keys())
+    month_styles = {str(m): styles_list[(m - 1) % len(styles_list)] for m in range(1, 13)}
+    assert "after_cover" in VACATION_MATRIX_POSITIONS
+
+    tpl = CalendarTemplate(
+        name="Duplex 2027",
+        paper_format=PaperFormat.A3,
+        primary_state="SN",
+        duplex=True,
+        include_cover_page=True,
+        vacation_matrix_back_cover=True,
+        vacation_matrix_position="after_cover",
+        back_page_style="notes_lined",
+        month_back_styles=month_styles,
+    )
+    events = [CustomEvent(name="Oma Erna", event_title="Geburtstag", day=14, month=5)]
+    vacations = VacationProvider(tmp_path / "cache").get_vacations(2027, allow_online=False)
+    year_data = CalendarEngine().build_year(2027, tpl, custom_events=events, vacations=vacations, compact_events=True)
+
+    pdf_path = tmp_path / "duplex_28_pages.pdf"
+    PDFCalendarRenderer().render_year_pdf(
+        2027,
+        tpl,
+        year_data,
+        pdf_path,
+        vacations=vacations,
+        back_images={6: back_img, 12: back_img},
+    )
+    assert pdf_path.exists()
+    pages = re.findall(rb"/Type\s*/Page\b", pdf_path.read_bytes())
+    # Duplex: Cover(2) + Matrix-Vorne(2) + 12 Monate(24) = 28 Seiten!
+    assert len(pages) == 28
+
+
+def test_v090_interactive_resize_handles_for_text_frames_and_images() -> None:
+    from kalenderdings.core.renderer.layer_engine import Layer
+    from kalenderdings.gui.studio.canvas_view import compute_resized_layer_geometry
+
+    # 1. Text-Ebene an der Südost-Ecke (se) größer ziehen -> font_size wächst!
+    txt = Layer(name="Titel", kind="text", text="Hallo 2027", x_rel=0.5, y_rel=0.5, font_size=40)
+    compute_resized_layer_geometry(
+        txt, handle="se", start_box=(0.3, 0.4, 0.7, 0.6), start_font_size=40, rel_x=0.9, rel_y=0.7
+    )
+    assert txt.font_size > 55
+
+    # 2. Leerer Rahmen an der Ost-Kante (e) breiter ziehen -> nur Breite wächst, Höhe bleibt
+    frame = Layer(name="Rahmen", kind="empty", x_rel=0.5, y_rel=0.5, width_rel=0.4, height_rel=0.2)
+    compute_resized_layer_geometry(
+        frame, handle="e", start_box=(0.3, 0.4, 0.7, 0.6), start_font_size=44, rel_x=0.9, rel_y=0.5
+    )
+    assert abs(frame.width_rel - 0.6) < 0.01
+    assert frame.height_rel is not None and abs(frame.height_rel - 0.2) < 0.01
+
+    # 3. Bild an Nordwest-Ecke (nw) kleiner ziehen
+    img = Layer(name="Foto", kind="image", x_rel=0.5, y_rel=0.5, width_rel=0.6, height_rel=0.4)
+    compute_resized_layer_geometry(
+        img, handle="nw", start_box=(0.2, 0.3, 0.8, 0.7), start_font_size=44, rel_x=0.4, rel_y=0.4
+    )
+    assert abs(img.width_rel - 0.4) < 0.01
+    assert img.height_rel is not None and abs(img.height_rel - 0.3) < 0.01

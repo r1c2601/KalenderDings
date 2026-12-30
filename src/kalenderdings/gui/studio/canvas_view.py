@@ -9,9 +9,74 @@ from PIL import Image, ImageTk
 from kalenderdings.core.renderer.layer_engine import Layer, LayerDocument, LayerEngine
 from kalenderdings.gui.theme import PALETTE
 
+HANDLE_CURSORS: dict[str, str] = {
+    "nw": "size_nw_se",
+    "se": "size_nw_se",
+    "ne": "size_ne_sw",
+    "sw": "size_ne_sw",
+    "n": "size_ns",
+    "s": "size_ns",
+    "e": "size_we",
+    "w": "size_we",
+}
+
+
+def compute_resized_layer_geometry(
+    lay: Layer,
+    handle: str,
+    start_box: tuple[float, float, float, float],
+    start_font_size: int,
+    rel_x: float,
+    rel_y: float,
+) -> None:
+    """Berechnet neue Position/Größe (und bei Text die font_size) beim Ziehen an einem der 8 Anfasser."""
+    x0, y0, x1, y1 = start_box
+    nx0, ny0, nx1, ny1 = x0, y0, x1, y1
+    min_w = 0.06
+    min_h = 0.05
+
+    if "w" in handle:
+        nx0 = max(-0.2, min(x1 - min_w, rel_x))
+    if "e" in handle:
+        nx1 = min(1.2, max(x0 + min_w, rel_x))
+    if "n" in handle:
+        ny0 = max(-0.2, min(y1 - min_h, rel_y))
+    if "s" in handle:
+        ny1 = min(1.2, max(y0 + min_h, rel_y))
+
+    new_w = max(min_w, min(1.6, nx1 - nx0))
+    new_h = max(min_h, min(1.6, ny1 - ny0))
+    old_w = max(0.01, x1 - x0)
+    old_h = max(0.01, y1 - y0)
+
+    # Bei Text-Ebenen skaliert das Ziehen direkt die Schriftgröße (font_size) + Breite
+    if lay.kind == "text":
+        if handle in ("n", "s"):
+            ratio = new_h / old_h
+        elif handle in ("e", "w"):
+            ratio = new_w / old_w
+        else:
+            ratio = max(new_w / old_w, new_h / old_h)
+        lay.font_size = max(12, min(260, int(round(start_font_size * ratio))))
+        lay.width_rel = max(0.10, min(1.5, new_w))
+        lay.x_rel = max(0.0, min(1.0, (nx0 + nx1) / 2.0))
+        lay.y_rel = max(0.0, min(1.0, (ny0 + ny1) / 2.0))
+        return
+
+    # Bei Bildern & leeren Rahmen:
+    # - Ecken (nw, ne, se, sw): ziehen Breite & Höhe (bei Polaroid bleibt Höhe proportional)
+    # - Kanten (n, s, e, w): ziehen gezielt nur Breite oder Höhe
+    lay.x_rel = max(0.0, min(1.0, (nx0 + nx1) / 2.0))
+    lay.y_rel = max(0.0, min(1.0, (ny0 + ny1) / 2.0))
+    lay.width_rel = max(0.06, min(1.5, new_w))
+    if lay.kind == "image" and lay.polaroid_style and handle in ("nw", "ne", "se", "sw"):
+        lay.height_rel = None
+    else:
+        lay.height_rel = max(0.05, min(1.5, new_h))
+
 
 class StudioCanvasView(ttk.LabelFrame):
-    """Interaktive Arbeitsfläche: Maus-Drag, Mausrad-Zoom/Drehung, 4 Eckanfasser, Zoom, Drittel-Hilfslinien & Sperr-Schutz."""
+    """Interaktive Arbeitsfläche: Drag & Drop, 8 echte Zieh-Anfasser (Ecken & Kanten), Mausrad-Zoom/Drehung & Hilfslinien."""
 
     def __init__(
         self,
@@ -25,7 +90,7 @@ class StudioCanvasView(ttk.LabelFrame):
     ) -> None:
         super().__init__(
             parent,
-            text="Arbeitsfläche (Ziehen = Verschieben • Mausrad = Größe • Shift+Rad = Drehen)",
+            text="Arbeitsfläche (Anfasser ziehen = Größe • Fläche ziehen = Schieben • Shift+Rad = Drehen)",
             padding=8,
         )
         self.get_doc = get_doc
@@ -42,14 +107,19 @@ class StudioCanvasView(ttk.LabelFrame):
         self._zoom_factor: float | None = None  # None = Einpassen
         self._show_grid: bool = False
 
-        self._dragging: bool = False
+        self._drag_mode: str | None = None  # None | "move" | "resize"
+        self._drag_handle: str | None = None  # "nw", "n", "ne", "e", "se", "s", "sw", "w"
+        self._drag_start_box: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
+        self._drag_start_font_size: int = 44
         self._drag_offset: tuple[float, float] = (0.0, 0.0)
         self._drag_snapshot_taken: bool = False
+        self._handle_positions: dict[str, tuple[float, float]] = {}
 
         self.canvas = tk.Canvas(self, bg="#0b0f15", highlightthickness=0)
         self.canvas.pack(fill=tk.BOTH, expand=True)
 
         self.canvas.bind("<Configure>", lambda _e: self.refresh())
+        self.canvas.bind("<Motion>", self._on_motion)
         self.canvas.bind("<ButtonPress-1>", self._on_press)
         self.canvas.bind("<B1-Motion>", self._on_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
@@ -57,9 +127,24 @@ class StudioCanvasView(ttk.LabelFrame):
         self.canvas.bind("<Button-4>", lambda e: self._on_wheel(e, delta_override=120))
         self.canvas.bind("<Button-5>", lambda e: self._on_wheel(e, delta_override=-120))
 
+    def _safe_set_cursor(self, cursor_name: str) -> None:
+        try:
+            self.canvas.configure(cursor=cursor_name)
+        except tk.TclError:
+            fallback = {
+                "size_nw_se": "top_left_corner",
+                "size_ne_sw": "top_right_corner",
+                "size_ns": "sb_v_double_arrow",
+                "size_we": "sb_h_double_arrow",
+            }.get(cursor_name, "")
+            try:
+                self.canvas.configure(cursor=fallback)
+            except tk.TclError:
+                pass
+
     def set_tool(self, tool: str) -> None:
         self._active_tool = tool
-        self.canvas.configure(cursor="crosshair" if tool != "select" else "")
+        self._safe_set_cursor("crosshair" if tool != "select" else "")
 
     def set_zoom(self, zoom_label: str) -> None:
         if zoom_label == "Einpassen":
@@ -80,17 +165,26 @@ class StudioCanvasView(ttk.LabelFrame):
         return (x - rx0) / max(float(rw), 1.0), (y - ry0) / max(float(rh), 1.0)
 
     def _layer_box_rel(self, lay: Layer) -> tuple[float, float, float, float]:
-        w = max(0.08, lay.width_rel)
-        if lay.height_rel is not None:
-            h = max(0.08, lay.height_rel)
-        elif lay.kind == "text":
-            h = 0.12
-            w = max(0.28, len(lay.text) * 0.022)
+        w = max(0.06, lay.width_rel)
+        if lay.kind == "text":
+            doc = self.get_doc()
+            est_w = max(0.16, min(0.96, (len(lay.text) * lay.font_size * 0.56 + 30) / max(float(doc.width), 1.0)))
+            est_h = max(0.06, min(0.60, (lay.font_size * 1.35 + 24) / max(float(doc.height), 1.0)))
+            w = max(w * 0.5, est_w)
+            h = est_h
+        elif lay.height_rel is not None:
+            h = max(0.05, lay.height_rel)
         elif lay.kind == "empty":
             h = 0.22
         else:
             h = w * (1.16 if lay.polaroid_style else 0.78)
         return (lay.x_rel - w / 2, lay.y_rel - h / 2, lay.x_rel + w / 2, lay.y_rel + h / 2)
+
+    def _hit_handle(self, px: float, py: float, radius_px: float = 10.0) -> str | None:
+        for name, (hx, hy) in self._handle_positions.items():
+            if abs(px - hx) <= radius_px and abs(py - hy) <= radius_px:
+                return name
+        return None
 
     def _hit_test(self, rel_x: float, rel_y: float) -> int | None:
         doc = self.get_doc()
@@ -103,14 +197,28 @@ class StudioCanvasView(ttk.LabelFrame):
                 return idx
         return None
 
+    def _on_motion(self, event: tk.Event) -> None:
+        if self._drag_mode is not None or self._active_tool != "select":
+            return
+        handle = self._hit_handle(event.x, event.y)
+        if handle:
+            self._safe_set_cursor(HANDLE_CURSORS.get(handle, ""))
+            return
+        if self._preview_pil is not None:
+            rel_x, rel_y = self._canvas_to_rel(event.x, event.y)
+            if self._hit_test(rel_x, rel_y) is not None:
+                self._safe_set_cursor("fleur")
+                return
+        self._safe_set_cursor("")
+
     def _on_press(self, event: tk.Event) -> None:
         if self._preview_pil is None:
             return
         rel_x, rel_y = self._canvas_to_rel(event.x, event.y)
-        if not (0.0 <= rel_x <= 1.0 and 0.0 <= rel_y <= 1.0):
-            return
 
         if self._active_tool != "select":
+            if not (0.0 <= rel_x <= 1.0 and 0.0 <= rel_y <= 1.0):
+                return
             tool = self._active_tool
             self.set_tool("select")
             hex_col: str | None = None
@@ -122,20 +230,41 @@ class StudioCanvasView(ttk.LabelFrame):
             self.on_tool_click(tool, rel_x, rel_y, hex_col)
             return
 
+        # 1. Zuerst prüfen, ob einer der 8 Größen-Anfasser der aktiven Ebene getroffen wurde!
+        sel_idx = self.get_selected_idx()
+        doc = self.get_doc()
+        if sel_idx is not None and 0 <= sel_idx < len(doc.layers):
+            lay = doc.layers[sel_idx]
+            if lay.visible and not lay.locked:
+                handle = self._hit_handle(event.x, event.y, radius_px=11.0)
+                if handle is not None:
+                    self._drag_mode = "resize"
+                    self._drag_handle = handle
+                    self._drag_start_box = self._layer_box_rel(lay)
+                    self._drag_start_font_size = int(lay.font_size)
+                    self._drag_snapshot_taken = False
+                    self._safe_set_cursor(HANDLE_CURSORS.get(handle, ""))
+                    return
+
+        if not (0.0 <= rel_x <= 1.0 and 0.0 <= rel_y <= 1.0):
+            return
+
+        # 2. Sonst Ebene treffen & verschieben
         hit = self._hit_test(rel_x, rel_y)
         if hit is not None:
             self.on_select_layer(hit)
-            lay = self.get_doc().layers[hit]
+            lay = doc.layers[hit]
             if lay.locked:
                 return
-            self._dragging = True
+            self._drag_mode = "move"
+            self._drag_handle = None
             self._drag_snapshot_taken = False
             self._drag_offset = (lay.x_rel - rel_x, lay.y_rel - rel_y)
-            self.canvas.configure(cursor="fleur")
+            self._safe_set_cursor("fleur")
             self.refresh()
 
     def _on_drag(self, event: tk.Event) -> None:
-        if not self._dragging:
+        if self._drag_mode is None:
             return
         idx = self.get_selected_idx()
         doc = self.get_doc()
@@ -150,22 +279,35 @@ class StudioCanvasView(ttk.LabelFrame):
             self._drag_snapshot_taken = True
 
         rel_x, rel_y = self._canvas_to_rel(event.x, event.y)
-        nx = max(0.0, min(1.0, rel_x + self._drag_offset[0]))
-        ny = max(0.0, min(1.0, rel_y + self._drag_offset[1]))
 
-        if abs(nx - 0.5) < 0.015:
-            nx = 0.5
-        if abs(ny - 0.5) < 0.015:
-            ny = 0.5
+        if self._drag_mode == "resize" and self._drag_handle is not None:
+            compute_resized_layer_geometry(
+                lay=lay,
+                handle=self._drag_handle,
+                start_box=self._drag_start_box,
+                start_font_size=self._drag_start_font_size,
+                rel_x=rel_x,
+                rel_y=rel_y,
+            )
+            self.on_layer_changed()
+            return
 
-        lay.x_rel = nx
-        lay.y_rel = ny
-        self.on_layer_changed()
+        if self._drag_mode == "move":
+            nx = max(0.0, min(1.0, rel_x + self._drag_offset[0]))
+            ny = max(0.0, min(1.0, rel_y + self._drag_offset[1]))
+            if abs(nx - 0.5) < 0.015:
+                nx = 0.5
+            if abs(ny - 0.5) < 0.015:
+                ny = 0.5
+            lay.x_rel = nx
+            lay.y_rel = ny
+            self.on_layer_changed()
 
     def _on_release(self, _event: tk.Event) -> None:
-        if self._dragging:
-            self._dragging = False
-            self.canvas.configure(cursor="")
+        if self._drag_mode is not None:
+            self._drag_mode = None
+            self._drag_handle = None
+            self._safe_set_cursor("")
 
     def _on_wheel(self, event: tk.Event, delta_override: int | None = None) -> None:
         idx = self.get_selected_idx()
@@ -181,14 +323,17 @@ class StudioCanvasView(ttk.LabelFrame):
         shift_held = bool(getattr(event, "state", 0) & 0x0001)
         if shift_held:
             lay.rotation = max(-180.0, min(180.0, lay.rotation + step * 3.0))
+        elif lay.kind == "text":
+            lay.font_size = max(12, min(260, int(lay.font_size) + step * 4))
         else:
-            lay.width_rel = max(0.08, min(1.5, lay.width_rel + step * 0.03))
+            lay.width_rel = max(0.06, min(1.5, lay.width_rel + step * 0.03))
             if lay.height_rel is not None:
-                lay.height_rel = max(0.08, min(1.5, lay.height_rel + step * 0.03))
+                lay.height_rel = max(0.05, min(1.5, lay.height_rel + step * 0.03))
         self.on_layer_changed()
 
     def refresh(self) -> None:
         self.canvas.delete("all")
+        self._handle_positions.clear()
         cw = max(self.canvas.winfo_width(), 420)
         ch = max(self.canvas.winfo_height(), 320)
         doc = self.get_doc()
@@ -238,12 +383,25 @@ class StudioCanvasView(ttk.LabelFrame):
                     py0 = ry0 + by0 * disp.height
                     px1 = rx0 + bx1 * disp.width
                     py1 = ry0 + by1 * disp.height
+                    pmx = (px0 + px1) / 2.0
+                    pmy = (py0 + py1) / 2.0
                     outline_col = PALETTE["amber"] if lay.locked else PALETTE["teal_bright"]
                     self.canvas.create_rectangle(
                         px0, py0, px1, py1, outline=outline_col, width=2, dash=(6, 3)
                     )
-                    hs = 4
-                    for hx, hy in ((px0, py0), (px1, py0), (px0, py1), (px1, py1)):
+                    handles = {
+                        "nw": (px0, py0),
+                        "n": (pmx, py0),
+                        "ne": (px1, py0),
+                        "e": (px1, pmy),
+                        "se": (px1, py1),
+                        "s": (pmx, py1),
+                        "sw": (px0, py1),
+                        "w": (px0, pmy),
+                    }
+                    self._handle_positions = handles
+                    for hname, (hx, hy) in handles.items():
+                        hs = 5 if len(hname) == 2 else 4
                         self.canvas.create_rectangle(
                             hx - hs, hy - hs, hx + hs, hy + hs, fill=outline_col, outline="#061316", width=1
                         )

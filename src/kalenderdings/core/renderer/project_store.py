@@ -14,11 +14,12 @@ class StudioProjectStore:
         self.projects_dir = projects_dir
         self.projects_dir.mkdir(parents=True, exist_ok=True)
 
-    def project_path(self, year: int, month: int) -> Path:
-        return self.projects_dir / f"studio_{year}_{month:02d}.json"
+    def project_path(self, year: int, month: int, side: str = "front") -> Path:
+        suffix = "_back" if side == "back" else ""
+        return self.projects_dir / f"studio_{year}_{month:02d}{suffix}.json"
 
-    def save(self, year: int, month: int, doc: LayerDocument) -> Path:
-        path = self.project_path(year, month)
+    def save(self, year: int, month: int, doc: LayerDocument, side: str = "front") -> Path:
+        path = self.project_path(year, month, side=side)
         payload = self.document_to_dict(doc)
         path.write_text(
             json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
@@ -26,8 +27,8 @@ class StudioProjectStore:
         )
         return path
 
-    def load(self, year: int, month: int) -> LayerDocument | None:
-        path = self.project_path(year, month)
+    def load(self, year: int, month: int, side: str = "front") -> LayerDocument | None:
+        path = self.project_path(year, month, side=side)
         if not path.exists():
             return None
         try:

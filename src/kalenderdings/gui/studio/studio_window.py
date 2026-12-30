@@ -42,9 +42,12 @@ class CollageDialog(tk.Toplevel):
         month: int,
         on_apply: Callable[[Path], None],
         on_settings_changed: Callable[[], None] | None = None,
+        side: str = "front",
     ) -> None:
         super().__init__(parent)
-        self.title(f"KalenderDings Studio – {month_label} {year}")
+        self.side = side
+        side_suffix = " (Rückseite)" if side == "back" else ""
+        self.title(f"KalenderDings Studio – {month_label} {year}{side_suffix}")
         sw = max(960, self.winfo_screenwidth() - 60)
         sh = max(620, self.winfo_screenheight() - 90)
         win_w = min(1320, sw)
@@ -66,17 +69,19 @@ class CollageDialog(tk.Toplevel):
         self.on_settings_changed = on_settings_changed
         self._is_fullscreen = False
 
-        loaded = self.project_store.load(year, month)
+        loaded = self.project_store.load(year, month, side=side)
         if loaded is not None:
             self.doc = loaded
-            init_msg = f"Projekt geladen ({month_label} {year}, {len(loaded.layers)} Ebenen) • Shortcuts: V, O, N, C, W, T, I, Strg+Z/Y/D, F11"
+            init_msg = f"Projekt geladen ({month_label} {year}{side_suffix}, {len(loaded.layers)} Ebenen) • Shortcuts: V, O, N, C, W, T, I, Strg+Z/Y/D, F11"
         else:
             col_cfg = self.settings_store.load().get("collage", {})
+            def_tex = str(col_cfg.get("default_texture", "transparent"))
             self.doc = LayerDocument(
                 width=1600,
                 height=1200,
                 bg_color=str(col_cfg.get("default_bg_color", "#161e2a")),
-                bg_texture=str(col_cfg.get("default_texture", "none")),
+                bg_texture=def_tex,
+                bg_transparent=(def_tex == "transparent"),
             )
             init_msg = "Links 'Foto' (O), 'Leere' (N) oder oben eine 1-Klick-Vorlage wählen • F11 = Vollbild"
 
@@ -715,15 +720,16 @@ class CollageDialog(tk.Toplevel):
             messagebox.showwarning("Keine Ebenen", "Bitte zuerst mindestens eine Ebene hinzufügen.", parent=self)
             return
         try:
-            self.project_store.save(self.year, self.month, self.doc)
+            self.project_store.save(self.year, self.month, self.doc, side=self.side)
+            side_tag = "_back" if self.side == "back" else ""
             is_trans = (self.doc.bg_transparent or self.doc.bg_texture == "transparent") and not self.doc.bg_image_path
             if is_trans:
                 png_bytes = LayerEngine.render_png_bytes(self.doc, target_width=2000, target_height=1500)
-                out = self.app_data_dir / "images" / f"collage_{self.year}_{self.month:02d}.png"
+                out = self.app_data_dir / "images" / f"collage_{self.year}_{self.month:02d}{side_tag}.png"
                 out.write_bytes(png_bytes)
             else:
                 jpg_bytes = LayerEngine.render_jpeg_bytes(self.doc, target_width=2000, target_height=1500)
-                out = self.app_data_dir / "images" / f"collage_{self.year}_{self.month:02d}.jpg"
+                out = self.app_data_dir / "images" / f"collage_{self.year}_{self.month:02d}{side_tag}.jpg"
                 out.write_bytes(jpg_bytes)
             self.on_apply(out)
             self.destroy()

@@ -11,6 +11,7 @@ from kalenderdings.core.models import (
     VacationPeriod,
 )
 from kalenderdings.core.paths import resource_path
+from kalenderdings.core.renderer.back_page_renderer import draw_back_page
 from kalenderdings.core.renderer.vacation_matrix import (
     VACATION_COLORS,
     build_vacation_matrix,
@@ -78,6 +79,7 @@ class PDFCalendarRenderer:
         output_path: Path,
         month_images: dict[int, Path] | None = None,
         vacations: list[VacationPeriod] | None = None,
+        back_images: dict[int, Path] | None = None,
     ) -> Path:
         try:
             from reportlab.pdfgen import canvas
@@ -90,12 +92,14 @@ class PDFCalendarRenderer:
         width_pt, height_pt = self.page_size_pt(template)
         bleed_pt = template.bleed_mm * MM_TO_PT
         images = month_images or {}
+        b_images = back_images or {}
+        is_duplex = bool(template.duplex) or template.calendar_type.value == "spiral_double"
 
         c = canvas.Canvas(str(output_path), pagesize=(width_pt, height_pt))
         c.setTitle(f"{template.name} ({year})")
         c.setAuthor("KalenderDings")
 
-        # Seite 1 (optional): Echtes Deckblatt (month_images[0])
+        # 1. Optionales Deckblatt (Seite 1 = Vorderseite)
         if template.include_cover_page:
             self._draw_cover_page(
                 c=c,
@@ -107,8 +111,52 @@ class PDFCalendarRenderer:
                 image_path=images.get(0),
             )
             c.showPage()
+            if is_duplex:
+                cover_back_style = template.month_back_styles.get("0", "blank")
+                draw_back_page(
+                    c=c,
+                    year=year,
+                    month=0,
+                    template=template,
+                    entries=[],
+                    style=cover_back_style,
+                    width_pt=width_pt,
+                    height_pt=height_pt,
+                    bleed_pt=bleed_pt,
+                    image_path=b_images.get(0),
+                    draw_crop_marks_fn=self._draw_crop_marks,
+                )
+                c.showPage()
 
-        # Seiten 2..13 (oder 1..12): 12 Monate
+        # 2. 40°-Schulferien-Matrix VORNE DRAUF (nach Deckblatt, auf Sichtseite)
+        if template.vacation_matrix_back_cover and template.vacation_matrix_position == "after_cover":
+            self._draw_vacation_matrix_page(
+                c=c,
+                year=year,
+                template=template,
+                vacations=vacations or [],
+                width_pt=width_pt,
+                height_pt=height_pt,
+                bleed_pt=bleed_pt,
+            )
+            c.showPage()
+            if is_duplex:
+                draw_back_page(
+                    c=c,
+                    year=year,
+                    month=0,
+                    template=template,
+                    entries=[],
+                    style="blank",
+                    width_pt=width_pt,
+                    height_pt=height_pt,
+                    bleed_pt=bleed_pt,
+                    image_path=None,
+                    draw_crop_marks_fn=self._draw_crop_marks,
+                )
+                c.showPage()
+
+        # 3. 12 Monatsblätter (Vorderseite + optional gestaltete Rückseite)
         for month in range(1, 13):
             entries = months_data.get(month, [])
             if template.layout_style == "columns":
@@ -137,8 +185,25 @@ class PDFCalendarRenderer:
                 )
             c.showPage()
 
-        # Letzte Seite (optional): 40°-Schulferien-Matrix
-        if template.vacation_matrix_back_cover:
+            if is_duplex:
+                b_style = template.effective_back_style(month)
+                draw_back_page(
+                    c=c,
+                    year=year,
+                    month=month,
+                    template=template,
+                    entries=entries,
+                    style=b_style,
+                    width_pt=width_pt,
+                    height_pt=height_pt,
+                    bleed_pt=bleed_pt,
+                    image_path=b_images.get(month),
+                    draw_crop_marks_fn=self._draw_crop_marks,
+                )
+                c.showPage()
+
+        # 4. Alternative Position: 40°-Schulferien-Matrix VORNE auf dem Schlussblatt
+        if template.vacation_matrix_back_cover and template.vacation_matrix_position != "after_cover":
             self._draw_vacation_matrix_page(
                 c=c,
                 year=year,
@@ -149,6 +214,21 @@ class PDFCalendarRenderer:
                 bleed_pt=bleed_pt,
             )
             c.showPage()
+            if is_duplex:
+                draw_back_page(
+                    c=c,
+                    year=year,
+                    month=0,
+                    template=template,
+                    entries=[],
+                    style="blank",
+                    width_pt=width_pt,
+                    height_pt=height_pt,
+                    bleed_pt=bleed_pt,
+                    image_path=None,
+                    draw_crop_marks_fn=self._draw_crop_marks,
+                )
+                c.showPage()
 
         c.save()
         return output_path
@@ -633,7 +713,7 @@ class PDFCalendarRenderer:
         c.drawString(
             margin,
             top_y - 32.0 * scale,
-            "Innenseite hinteres Deckblatt (Angaben nach Ferienperioden pro Monat)",
+            "Übersichtsseite vorne (Angaben nach Ferienperioden pro Monat)",
         )
 
         matrix = build_vacation_matrix(

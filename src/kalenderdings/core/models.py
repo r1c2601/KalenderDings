@@ -6,6 +6,21 @@ from enum import Enum
 from typing import Any
 
 
+BACK_PAGE_STYLES: dict[str, str] = {
+    "blank": "Leer / Weiß (Duplex-Schutz)",
+    "notes_lined": "Notizen & Ziele (Liniert)",
+    "notes_grid": "Kariert (5mm-Karo)",
+    "notes_dots": "Punktraster (Bullet-Journal)",
+    "summary_checklist": "Monats-Übersicht & Checkliste",
+    "custom_image": "Frei gestaltbar (Foto / KI / Studio)",
+}
+
+VACATION_MATRIX_POSITIONS: dict[str, str] = {
+    "after_cover": "Vorne nach Deckblatt (Sichtseite)",
+    "end_front": "Vorne auf Schlussblatt (Sichtseite)",
+}
+
+
 class PaperFormat(str, Enum):
     A4 = "A4"
     A3 = "A3"
@@ -67,6 +82,9 @@ class CustomEvent:
             return f"{self.name} – {self.event_title}"
         return self.event_title
 
+    def effective_back_style(self, month: int) -> str:
+        return self.month_back_styles.get(str(month), self.back_page_style)
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
@@ -98,6 +116,8 @@ class CalendarTemplate:
     paper_format: PaperFormat = PaperFormat.A3
     orientation: Orientation = Orientation.PORTRAIT
     duplex: bool = False
+    back_page_style: str = "notes_lined"
+    month_back_styles: dict[str, str] = field(default_factory=dict)
     bleed_mm: float = 3.0
     theme: str = "classic_light"
     layout_style: str = "grid"  # "grid" | "columns"
@@ -108,6 +128,7 @@ class CalendarTemplate:
     show_holidays: bool = True
     show_school_holidays: bool = True
     vacation_matrix_back_cover: bool = True
+    vacation_matrix_position: str = "after_cover"  # "after_cover" | "end_front"
     vacation_matrix_rotation_deg: float = 40.0
     events_file: str | None = None
     ai_style: AIStyleConfig = field(default_factory=AIStyleConfig)
@@ -118,6 +139,9 @@ class CalendarTemplate:
         if self.bleed_mm < 0:
             raise ValueError("Beschnittzugabe darf nicht negativ sein.")
 
+    def effective_back_style(self, month: int) -> str:
+        return self.month_back_styles.get(str(month), self.back_page_style)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
@@ -125,6 +149,8 @@ class CalendarTemplate:
             "paper_format": self.paper_format.value,
             "orientation": self.orientation.value,
             "duplex": self.duplex,
+            "back_page_style": self.back_page_style,
+            "month_back_styles": dict(self.month_back_styles),
             "bleed_mm": self.bleed_mm,
             "theme": self.theme,
             "layout_style": self.layout_style,
@@ -135,6 +161,7 @@ class CalendarTemplate:
             "show_holidays": self.show_holidays,
             "show_school_holidays": self.show_school_holidays,
             "vacation_matrix_back_cover": self.vacation_matrix_back_cover,
+            "vacation_matrix_position": self.vacation_matrix_position,
             "vacation_matrix_rotation_deg": self.vacation_matrix_rotation_deg,
             "events_file": self.events_file,
             "ai_style": asdict(self.ai_style),
@@ -151,6 +178,8 @@ class CalendarTemplate:
             paper_format=PaperFormat(data.get("paper_format", PaperFormat.A3.value)),
             orientation=Orientation(data.get("orientation", Orientation.PORTRAIT.value)),
             duplex=bool(data.get("duplex", False)),
+            back_page_style=str(data.get("back_page_style", "notes_lined")),
+            month_back_styles=dict(data.get("month_back_styles") or {}),
             bleed_mm=float(data.get("bleed_mm", 3.0)),
             theme=data.get("theme", "classic_light"),
             layout_style=data.get("layout_style", "grid"),
@@ -161,6 +190,7 @@ class CalendarTemplate:
             show_holidays=bool(data.get("show_holidays", True)),
             show_school_holidays=bool(data.get("show_school_holidays", True)),
             vacation_matrix_back_cover=bool(data.get("vacation_matrix_back_cover", True)),
+            vacation_matrix_position=str(data.get("vacation_matrix_position", "after_cover")),
             vacation_matrix_rotation_deg=float(data.get("vacation_matrix_rotation_deg", 40.0)),
             events_file=data.get("events_file"),
             ai_style=AIStyleConfig(**ai_data),

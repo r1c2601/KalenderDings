@@ -106,7 +106,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "default_border_px": 8,
         "default_border_color": "#ffffff",
         "default_bg_color": "#161e2a",
-        "default_texture": "none",
+        "default_texture": "transparent",
         "default_crop_focus": "top",
         "cutout_mode": "magic_wand",  # magic_wand | removebg_api | local_rembg
         "magic_wand_tolerance": 36,
