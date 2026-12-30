@@ -281,3 +281,46 @@ def test_v080_empty_layer_frames_filters_templates_and_assets(tmp_path) -> None:
         apply_studio_template(tdoc, key, title_text="TEST 2027")
         out = LayerEngine.render_jpeg_bytes(tdoc, 500, 375)
         assert len(out) > 1500
+
+
+def test_v081_transparent_bg_checkerboard_png_and_pdf(tmp_path) -> None:
+    from io import BytesIO
+    from PIL import Image
+
+    from kalenderdings.core.renderer.layer_engine import Layer, LayerDocument, LayerEngine
+    from kalenderdings.core.renderer.project_store import StudioProjectStore
+
+    photo = tmp_path / "p1.jpg"
+    Image.new("RGB", (200, 200), (20, 180, 160)).save(photo)
+
+    doc = LayerDocument(width=600, height=450, bg_transparent=True, bg_texture="transparent")
+    doc.layers.append(Layer(name="Foto", kind="image", image_path=photo, width_rel=0.35))
+
+    # 1. Studio-Vorschau mit Schachbrett (deckend)
+    preview = LayerEngine.render_image(doc, 400, 300, show_checkerboard=True)
+    assert preview.getpixel((0, 0))[3] == 255
+    assert preview.getpixel((0, 0))[:3] != preview.getpixel((16, 0))[:3]  # Schachbrettwechsel
+
+    # 2. Export als echtes transparentes RGBA-PNG
+    png_bytes = LayerEngine.render_png_bytes(doc, 400, 300)
+    out_im = Image.open(BytesIO(png_bytes))
+    assert out_im.mode == "RGBA"
+    assert out_im.getpixel((2, 2))[3] == 0  # Ecke echt transparent
+    assert out_im.getpixel((200, 150))[3] == 255  # Motiv in der Mitte deckend
+
+    # 3. ProjectStore speichert bg_transparent
+    store = StudioProjectStore(tmp_path / "projects")
+    store.save(2027, 1, doc)
+    reloaded = store.load(2027, 1)
+    assert reloaded is not None and reloaded.bg_transparent is True
+
+    # 4. PDF-Export mit transparentem PNG (mask="auto")
+    png_path = tmp_path / "trans_collage.png"
+    png_path.write_bytes(png_bytes)
+    tpl = CalendarTemplate(name="Trans Test", paper_format=PaperFormat.A3, primary_state="SN")
+    year_data = CalendarEngine().build_year(2027, tpl)
+    pdf_path = tmp_path / "trans_test.pdf"
+    PDFCalendarRenderer().render_year_pdf(
+        2027, tpl, year_data, pdf_path, month_images={0: png_path, 1: png_path}
+    )
+    assert pdf_path.exists() and pdf_path.stat().st_size > 10_000

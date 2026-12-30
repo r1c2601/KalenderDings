@@ -653,9 +653,12 @@ class KalenderDingsApp(tk.Tk):
         if img_path and img_path.exists():
             try:
                 with Image.open(img_path) as im:
-                    im_copy = im.convert("RGB")
-                    im_copy.thumbnail((max(10, int(w)), max(10, int(h))))
-                    self._preview_photo = ImageTk.PhotoImage(im_copy)
+                    im_rgba = im.convert("RGBA")
+                    im_rgba.thumbnail((max(10, int(w)), max(10, int(h))))
+                    page_bg = "#1c2430" if is_dark else "#ffffff"
+                    bg_plate = Image.new("RGBA", im_rgba.size, page_bg)
+                    comp = Image.alpha_composite(bg_plate, im_rgba).convert("RGB")
+                    self._preview_photo = ImageTk.PhotoImage(comp)
                     self.canvas.create_image(x + w / 2, y + h / 2, image=self._preview_photo)
                     return
             except Exception:

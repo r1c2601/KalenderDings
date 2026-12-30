@@ -41,6 +41,7 @@ class PSRightDock(ttk.Frame):
         on_pipette_layer_color: Callable[[], None],
         on_texture_change: Callable[[str], None],
         on_pick_bg_color: Callable[[], None],
+        on_toggle_bg_transparent: Callable[[], None],
         on_pipette_bg_color: Callable[[], None],
         on_generate_ai_bg: Callable[[str, str], None],
         on_clear_ai_bg: Callable[[], None],
@@ -185,8 +186,9 @@ class PSRightDock(ttk.Frame):
 
         bg_row = ttk.Frame(t_bg, style="Card.TFrame")
         bg_row.pack(fill=tk.X, pady=(0, 6))
-        ttk.Button(bg_row, text="Farbe…", command=on_pick_bg_color).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
-        ttk.Button(bg_row, text="🧪 Pipette", command=on_pipette_bg_color).pack(side=tk.RIGHT)
+        ttk.Button(bg_row, text="Farbe…", command=on_pick_bg_color).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
+        ttk.Button(bg_row, text="🏁 Transp.", command=on_toggle_bg_transparent).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
+        ttk.Button(bg_row, text="🧪", width=3, command=on_pipette_bg_color).pack(side=tk.RIGHT)
 
         self.var_provider_display = tk.StringVar(value="")
         self.var_bg_preset = tk.StringVar(value="Sanftes Aquarell")

@@ -7,6 +7,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 TEXTURE_PRESETS: dict[str, str] = {
     "none": "Keine (Volltonfarbe)",
+    "transparent": "Transparent (Schachbrett / Leer)",
     "watercolor": "Aquarellpapier",
     "linen": "Leinenstoff",
     "wood": "Helles Holz",
@@ -160,3 +161,23 @@ def generate_texture(
         return combined.resize((width, height), Image.Resampling.BICUBIC)
 
     return base
+
+
+def generate_checkerboard(
+    width: int,
+    height: int,
+    cell_size: int = 16,
+    light_rgb: tuple[int, int, int] = (203, 213, 225),
+    dark_rgb: tuple[int, int, int] = (148, 163, 184),
+) -> Image.Image:
+    """Erzeugt das klassische Photoshop-Schachbrettmuster für transparente Hintergründe."""
+    img = Image.new("RGBA", (width, height), (*light_rgb, 255))
+    draw = ImageDraw.Draw(img)
+    step = max(6, cell_size)
+    for y in range(0, height, step):
+        row_even = (y // step) % 2 == 0
+        for x in range(0, width, step):
+            col_even = (x // step) % 2 == 0
+            if row_even != col_even:
+                draw.rectangle([x, y, x + step - 1, y + step - 1], fill=(*dark_rgb, 255))
+    return img

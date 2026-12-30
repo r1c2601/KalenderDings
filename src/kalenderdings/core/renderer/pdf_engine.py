@@ -214,6 +214,7 @@ class PDFCalendarRenderer:
                 height=img_h,
                 preserveAspectRatio=True,
                 anchor="c",
+                mask="auto",
             )
         else:
             c.saveState()
@@ -292,6 +293,7 @@ class PDFCalendarRenderer:
                 height=img_h,
                 preserveAspectRatio=True,
                 anchor="c",
+                mask="auto",
             )
         else:
             c.saveState()
@@ -440,6 +442,7 @@ class PDFCalendarRenderer:
                 height=img_h,
                 preserveAspectRatio=True,
                 anchor="c",
+                mask="auto",
             )
         else:
             c.saveState()

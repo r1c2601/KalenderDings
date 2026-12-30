@@ -193,7 +193,7 @@ class StudioCanvasView(ttk.LabelFrame):
         ch = max(self.canvas.winfo_height(), 320)
         doc = self.get_doc()
 
-        if not doc.layers and doc.bg_texture == "none" and not doc.bg_image_path:
+        if not doc.layers and doc.bg_texture == "none" and not doc.bg_transparent and not doc.bg_image_path:
             self.canvas.create_text(
                 cw / 2,
                 ch / 2,
@@ -205,7 +205,7 @@ class StudioCanvasView(ttk.LabelFrame):
             return
 
         try:
-            rendered = LayerEngine.render_image(doc, target_width=800, target_height=600)
+            rendered = LayerEngine.render_image(doc, target_width=800, target_height=600, show_checkerboard=True)
             if self._zoom_factor is None:
                 disp = rendered.copy()
                 disp.thumbnail((max(80, cw - 20), max(80, ch - 20)))

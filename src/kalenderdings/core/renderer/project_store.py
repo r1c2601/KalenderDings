@@ -43,6 +43,7 @@ class StudioProjectStore:
             "height": doc.height,
             "bg_color": doc.bg_color,
             "bg_texture": doc.bg_texture,
+            "bg_transparent": doc.bg_transparent,
             "bg_image_path": str(doc.bg_image_path) if doc.bg_image_path else None,
             "layers": [StudioProjectStore._layer_to_dict(lay) for lay in doc.layers],
         }
@@ -58,6 +59,7 @@ class StudioProjectStore:
             height=int(data.get("height", 1200)),
             bg_color=str(data.get("bg_color", "#161e2a")),
             bg_texture=str(data.get("bg_texture", "none")),
+            bg_transparent=bool(data.get("bg_transparent", False)),
             bg_image_path=bg_path,
         )
         for item in data.get("layers", []):

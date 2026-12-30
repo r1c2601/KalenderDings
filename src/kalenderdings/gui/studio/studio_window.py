@@ -120,6 +120,7 @@ class CollageDialog(tk.Toplevel):
             on_tool_action=self._on_toolbar_action,
             on_pick_fg_color=self._pick_layer_color,
             on_pick_bg_color=self._pick_bg_color,
+            on_toggle_bg_transparent=self._set_bg_transparent,
         )
         self.toolbar.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 8))
 
@@ -145,6 +146,7 @@ class CollageDialog(tk.Toplevel):
             on_pipette_layer_color=lambda: self._activate_canvas_tool("pipette_border"),
             on_texture_change=self._on_texture_change,
             on_pick_bg_color=self._pick_bg_color,
+            on_toggle_bg_transparent=self._set_bg_transparent,
             on_pipette_bg_color=lambda: self._activate_canvas_tool("pipette_bg"),
             on_generate_ai_bg=self._generate_ai_bg,
             on_clear_ai_bg=self._clear_bg_image,
@@ -543,6 +545,9 @@ class CollageDialog(tk.Toplevel):
         if tool == "pipette_bg" and hex_col:
             self._push_undo()
             self.doc.bg_color = hex_col
+            self.doc.bg_transparent = False
+            if self.doc.bg_texture == "transparent":
+                self.doc.bg_texture = "none"
             self.doc.bg_image_path = None
             self.var_status.set(f"🧪 Hintergrundfarbe: {hex_col}")
             self._sync_ui()
@@ -574,9 +579,19 @@ class CollageDialog(tk.Toplevel):
         )
         self._sync_ui()
 
+    def _set_bg_transparent(self) -> None:
+        self._push_undo()
+        self.doc.bg_transparent = True
+        self.doc.bg_texture = "transparent"
+        self.doc.bg_image_path = None
+        self.right_dock.var_tex_display.set("transparent | Transparent (Schachbrett / Leer)")
+        self.var_status.set("🏁 Transparenter Hintergrund aktiv (wird verlustfrei als RGBA-PNG übernommen).")
+        self.canvas_view.refresh()
+
     def _on_texture_change(self, tex_key: str) -> None:
         self._push_undo()
         self.doc.bg_texture = tex_key
+        self.doc.bg_transparent = tex_key == "transparent"
         self.doc.bg_image_path = None
         self.canvas_view.refresh()
 
@@ -585,6 +600,10 @@ class CollageDialog(tk.Toplevel):
         if chosen and chosen[1]:
             self._push_undo()
             self.doc.bg_color = chosen[1]
+            self.doc.bg_transparent = False
+            if self.doc.bg_texture == "transparent":
+                self.doc.bg_texture = "none"
+                self.right_dock.var_tex_display.set("none | Keine (Volltonfarbe)")
             self.doc.bg_image_path = None
             self._sync_ui()
 
@@ -684,6 +703,7 @@ class CollageDialog(tk.Toplevel):
         if path:
             self._push_undo()
             self.doc.bg_image_path = path
+            self.doc.bg_transparent = False
             self.var_status.set("KI-Hintergrund aktiv!")
             self.canvas_view.refresh()
 
@@ -693,9 +713,15 @@ class CollageDialog(tk.Toplevel):
             return
         try:
             self.project_store.save(self.year, self.month, self.doc)
-            jpg_bytes = LayerEngine.render_jpeg_bytes(self.doc, target_width=2000, target_height=1500)
-            out = self.app_data_dir / "images" / f"collage_{self.year}_{self.month:02d}.jpg"
-            out.write_bytes(jpg_bytes)
+            is_trans = (self.doc.bg_transparent or self.doc.bg_texture == "transparent") and not self.doc.bg_image_path
+            if is_trans:
+                png_bytes = LayerEngine.render_png_bytes(self.doc, target_width=2000, target_height=1500)
+                out = self.app_data_dir / "images" / f"collage_{self.year}_{self.month:02d}.png"
+                out.write_bytes(png_bytes)
+            else:
+                jpg_bytes = LayerEngine.render_jpeg_bytes(self.doc, target_width=2000, target_height=1500)
+                out = self.app_data_dir / "images" / f"collage_{self.year}_{self.month:02d}.jpg"
+                out.write_bytes(jpg_bytes)
             self.on_apply(out)
             self.destroy()
         except Exception as exc:

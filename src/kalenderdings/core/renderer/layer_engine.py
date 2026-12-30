@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
-from kalenderdings.core.renderer.textures import generate_texture
+from kalenderdings.core.renderer.textures import generate_checkerboard, generate_texture
 
 BLEND_MODES: dict[str, str] = {
     "normal": "Normal",
@@ -93,6 +93,7 @@ class LayerDocument:
     height: int = 1200
     bg_color: str = "#161e2a"
     bg_texture: str = "none"
+    bg_transparent: bool = False
     bg_image_path: Path | None = None
     layers: list[Layer] = field(default_factory=list)
 
@@ -268,12 +269,16 @@ class LayerEngine:
 
     @staticmethod
     def render_image(
-        doc: LayerDocument, target_width: int | None = None, target_height: int | None = None
+        doc: LayerDocument,
+        target_width: int | None = None,
+        target_height: int | None = None,
+        show_checkerboard: bool = False,
     ) -> Image.Image:
         w = target_width or doc.width
         h = target_height or doc.height
         scale = w / max(float(doc.width), 1.0)
 
+        is_transparent = doc.bg_transparent or doc.bg_texture == "transparent"
         if doc.bg_image_path and doc.bg_image_path.exists():
             with Image.open(doc.bg_image_path) as bg:
                 canvas = ImageOps.fit(
@@ -282,6 +287,11 @@ class LayerEngine:
                     method=Image.Resampling.LANCZOS,
                     centering=(0.5, 0.5),
                 ).convert("RGBA")
+        elif is_transparent:
+            if show_checkerboard:
+                canvas = generate_checkerboard(w, h, cell_size=max(10, int(16 * scale)))
+            else:
+                canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         elif doc.bg_texture and doc.bg_texture != "none":
             canvas = generate_texture(doc.bg_texture, w, h, base_color=doc.bg_color)
         else:
@@ -304,9 +314,18 @@ class LayerEngine:
     def render_jpeg_bytes(
         doc: LayerDocument, target_width: int | None = None, target_height: int | None = None
     ) -> bytes:
-        img = LayerEngine.render_image(doc, target_width, target_height)
+        img = LayerEngine.render_image(doc, target_width, target_height, show_checkerboard=False)
         buf = BytesIO()
         img.convert("RGB").save(buf, format="JPEG", quality=95, optimize=True)
+        return buf.getvalue()
+
+    @staticmethod
+    def render_png_bytes(
+        doc: LayerDocument, target_width: int | None = None, target_height: int | None = None
+    ) -> bytes:
+        img = LayerEngine.render_image(doc, target_width, target_height, show_checkerboard=False)
+        buf = BytesIO()
+        img.convert("RGBA").save(buf, format="PNG", optimize=True)
         return buf.getvalue()
 
     @staticmethod
