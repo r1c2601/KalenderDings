@@ -80,6 +80,8 @@ class PSRightDock(ttk.Frame):
         self.var_y = tk.DoubleVar(value=50.0)
         self.var_scale = tk.IntVar(value=45)
         self.var_rot = tk.IntVar(value=0)
+        self.var_skew_x = tk.IntVar(value=0)
+        self.var_skew_y = tk.IntVar(value=0)
         self.var_caption = tk.StringVar(value="")
         self.var_font_family = tk.StringVar(value=DEFAULT_FONT_LABEL)
 
@@ -134,26 +136,36 @@ class PSRightDock(ttk.Frame):
         sp_r.pack(side=tk.LEFT)
         sp_r.bind("<Return>", lambda _e: self._emit_prop())
 
+        ttk.Label(t_pos, text="Neigen X / Y°:", style="Card.TLabel").grid(row=2, column=0, sticky=tk.W, pady=2)
+        sk = ttk.Frame(t_pos, style="Card.TFrame")
+        sk.grid(row=2, column=1, sticky=tk.EW, pady=2)
+        sp_sx = ttk.Spinbox(sk, from_=-45, to=45, textvariable=self.var_skew_x, width=6, command=self._emit_prop)
+        sp_sx.pack(side=tk.LEFT, padx=(0, 4))
+        sp_sx.bind("<Return>", lambda _e: self._emit_prop())
+        sp_sy = ttk.Spinbox(sk, from_=-45, to=45, textvariable=self.var_skew_y, width=6, command=self._emit_prop)
+        sp_sy.pack(side=tk.LEFT)
+        sp_sy.bind("<Return>", lambda _e: self._emit_prop())
+
         fl = ttk.Frame(t_pos, style="Card.TFrame")
-        fl.grid(row=2, column=0, columnspan=2, sticky=tk.EW, pady=3)
+        fl.grid(row=3, column=0, columnspan=2, sticky=tk.EW, pady=3)
         ttk.Button(fl, text="⇄ Spieg. H", style="Mini.TButton", command=on_flip_h).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
         ttk.Button(fl, text="⇅ Spieg. V", style="Mini.TButton", command=on_flip_v).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
         ttk.Button(fl, text="↻ 90°", style="Mini.TButton", command=on_rotate_90).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(2, 0))
 
         al = ttk.Frame(t_pos, style="Card.TFrame")
-        al.grid(row=3, column=0, columnspan=2, sticky=tk.EW, pady=2)
+        al.grid(row=4, column=0, columnspan=2, sticky=tk.EW, pady=2)
         for key, lbl in (("left", "⟸"), ("center_x", "⬌"), ("right", "⟹"), ("top", "⟰"), ("center_y", "⬍"), ("bottom", "⟱")):
             ttk.Button(al, text=lbl, width=3, style="Mini.TButton", command=lambda k=key: on_align(k)).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=1)
 
-        ttk.Label(t_pos, text="Schriftart:", style="Card.TLabel").grid(row=4, column=0, sticky=tk.W, pady=(3, 2))
+        ttk.Label(t_pos, text="Schriftart:", style="Card.TLabel").grid(row=5, column=0, sticky=tk.W, pady=(3, 2))
         font_names = list_font_names()
         cmb_font = ttk.Combobox(t_pos, textvariable=self.var_font_family, values=font_names, state="readonly")
-        cmb_font.grid(row=4, column=1, sticky=tk.EW, pady=(3, 2))
+        cmb_font.grid(row=5, column=1, sticky=tk.EW, pady=(3, 2))
         cmb_font.bind("<<ComboboxSelected>>", lambda _e: self._emit_prop())
 
-        ttk.Label(t_pos, text="Polaroid / Text:", style="Card.TLabel").grid(row=5, column=0, sticky=tk.W, pady=(2, 2))
+        ttk.Label(t_pos, text="Polaroid / Text:", style="Card.TLabel").grid(row=6, column=0, sticky=tk.W, pady=(2, 2))
         self.ent_caption = ttk.Entry(t_pos, textvariable=self.var_caption)
-        self.ent_caption.grid(row=5, column=1, sticky=tk.EW, pady=(2, 2))
+        self.ent_caption.grid(row=6, column=1, sticky=tk.EW, pady=(2, 2))
         self.ent_caption.bind("<KeyRelease>", lambda _e: self._emit_prop())
         self.ent_caption.bind("<Return>", lambda _e: self._emit_prop())
         self.ent_caption.bind("<FocusOut>", lambda _e: self._emit_prop())
@@ -441,7 +453,9 @@ class PSRightDock(ttk.Frame):
             self.var_x.set(round(lay.x_rel * 100.0, 1))
             self.var_y.set(round(lay.y_rel * 100.0, 1))
             self.var_scale.set(int(lay.font_size) if lay.kind == "text" else int(lay.width_rel * 100))
-            self.var_rot.set(int(lay.rotation))
+            self.var_rot.set(int(round(lay.rotation)))
+            self.var_skew_x.set(int(round(lay.skew_x)))
+            self.var_skew_y.set(int(round(lay.skew_y)))
             self.var_caption.set(lay.text if lay.kind == "text" else lay.polaroid_caption)
             self.var_font_family.set(lay.font_family or DEFAULT_FONT_LABEL)
 
@@ -483,6 +497,11 @@ class PSRightDock(ttk.Frame):
                 lay.height_rel = max(0.05, min(1.5, lay.height_rel * ratio))
             lay.width_rel = new_w
         lay.rotation = float(self.var_rot.get())
+        try:
+            lay.skew_x = max(-45.0, min(45.0, float(self.var_skew_x.get())))
+            lay.skew_y = max(-45.0, min(45.0, float(self.var_skew_y.get())))
+        except tk.TclError:
+            pass
         if lay.kind == "text":
             lay.text = self.var_caption.get()
         else:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import ttk
@@ -19,9 +20,33 @@ HANDLE_CURSORS: dict[str, str] = {
     "s": "size_ns",
     "e": "size_we",
     "w": "size_we",
+    "rot": "exchange",
 }
 
 SELECTION_TOOLS = {"select_rect", "select_ellipse", "select_lasso"}
+
+
+def compute_rotated_angle(
+    center_px: tuple[float, float],
+    mouse_px: tuple[float, float],
+    snap_15: bool = False,
+) -> float:
+    """Berechnet den PIL-Drehwinkel (Grad, CCW, 0° = oben) beim Ziehen am runden Dreh-Anfasser."""
+    dx = mouse_px[0] - center_px[0]
+    dy = mouse_px[1] - center_px[1]
+    if math.hypot(dx, dy) < 2.0:
+        return 0.0
+    # Maus oben (dx=0, dy<0) -> 0°. Rechts ziehen (dx>0) -> im Uhrzeigersinn -> negativer PIL-Winkel.
+    cw_deg = math.degrees(math.atan2(dx, -dy))
+    pil_deg = -cw_deg
+    # Auf [-180, 180] normalisieren
+    while pil_deg > 180.0:
+        pil_deg -= 360.0
+    while pil_deg < -180.0:
+        pil_deg += 360.0
+    if snap_15:
+        pil_deg = round(pil_deg / 15.0) * 15.0
+    return float(round(pil_deg, 1))
 
 
 def compute_resized_layer_geometry(
@@ -111,11 +136,12 @@ class StudioCanvasView(ttk.LabelFrame):
         on_selection_changed: Callable[[SelectionShape | None], None] | None = None,
         on_clone_stroke: Callable[[tuple[float, float], list[tuple[float, float]]], None] | None = None,
         on_clone_source_set: Callable[[tuple[float, float]], None] | None = None,
+        on_zoom_synced: Callable[[int], None] | None = None,
     ) -> None:
         super().__init__(
             parent,
-            text="Arbeitsfläche (Klick ins Leere = Abwählen • Strg = Fein • Alt = kein Snap / Stempel-Quelle • Rad = Ø)",
-            padding=8,
+            text="Arbeitsfläche (Dreh-Knopf = Rotieren • Strg = Fein • Leertaste+Ziehen = Verschieben • Klick ins Leere = Abwählen)",
+            padding=6,
         )
         self.get_doc = get_doc
         self.get_selected_idx = get_selected_idx
@@ -131,6 +157,7 @@ class StudioCanvasView(ttk.LabelFrame):
         self.on_selection_changed = on_selection_changed
         self.on_clone_stroke = on_clone_stroke
         self.on_clone_source_set = on_clone_source_set
+        self.on_zoom_synced = on_zoom_synced
 
         self._preview_pil: Image.Image | None = None
         self._preview_photo: ImageTk.PhotoImage | None = None
@@ -138,26 +165,38 @@ class StudioCanvasView(ttk.LabelFrame):
         self._active_tool: str = "select"
         self._zoom_factor: float | None = None
         self._show_grid: bool = False
+        self._space_pan_active: bool = False
 
-        self._drag_mode: str | None = None
+        self._drag_mode: str | None = None  # None | "move" | "resize" | "rotate" | "stroke" | "select_shape" | "clone" | "pan"
         self._drag_handle: str | None = None
         self._drag_start_box: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
         self._drag_start_font_size: int = 44
         self._drag_start_pos: tuple[float, float] = (0.5, 0.5)
         self._drag_start_mouse: tuple[float, float] = (0.5, 0.5)
+        self._rot_center_px: tuple[float, float] = (0.0, 0.0)
         self._drag_snapshot_taken: bool = False
         self._handle_positions: dict[str, tuple[float, float]] = {}
 
         self._stroke_points_rel: list[tuple[float, float]] = []
         self._stroke_last_px: tuple[float, float] | None = None
-        self._last_hover_px: tuple[int, int] | None = None
+        self._last_hover_px: tuple[float, float] | None = None
         self._clone_source_rel: tuple[float, float] | None = None
 
         self._sel_start_rel: tuple[float, float] = (0.0, 0.0)
         self._sel_lasso_rel: list[tuple[float, float]] = []
 
+        # Scrollbares Canvas-Grid
+        self.grid_rowconfigure(0, weight=1)
+        self.grid_columnconfigure(0, weight=1)
+
         self.canvas = tk.Canvas(self, bg="#0b0f15", highlightthickness=0)
-        self.canvas.pack(fill=tk.BOTH, expand=True)
+        self.v_scroll = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self.canvas.yview)
+        self.h_scroll = ttk.Scrollbar(self, orient=tk.HORIZONTAL, command=self.canvas.xview)
+        self.canvas.configure(xscrollcommand=self.h_scroll.set, yscrollcommand=self.v_scroll.set)
+
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        self.v_scroll.grid(row=0, column=1, sticky="ns")
+        self.h_scroll.grid(row=1, column=0, sticky="ew")
 
         self.canvas.bind("<Configure>", lambda _e: self.refresh())
         self.canvas.bind("<Motion>", self._on_motion)
@@ -179,16 +218,26 @@ class StudioCanvasView(ttk.LabelFrame):
                 "size_ne_sw": "top_right_corner",
                 "size_ns": "sb_v_double_arrow",
                 "size_we": "sb_h_double_arrow",
+                "exchange": "hand2",
             }.get(cursor_name, "")
             try:
                 self.canvas.configure(cursor=fallback)
             except tk.TclError:
                 pass
 
+    def set_space_pan(self, active: bool) -> None:
+        self._space_pan_active = active
+        if active:
+            self._safe_set_cursor("fleur")
+        else:
+            self.set_tool(self._active_tool)
+
     def set_tool(self, tool: str) -> None:
         self._active_tool = tool
         self.canvas.delete("brush_cursor")
-        if tool != "select":
+        if self._space_pan_active:
+            self._safe_set_cursor("fleur")
+        elif tool != "select":
             self._safe_set_cursor("crosshair")
         else:
             self._safe_set_cursor("")
@@ -198,18 +247,29 @@ class StudioCanvasView(ttk.LabelFrame):
             self._zoom_factor = None
         else:
             try:
-                self._zoom_factor = float(zoom_label.rstrip("%")) / 100.0
+                pct = max(25.0, min(300.0, float(zoom_label.rstrip("%").strip())))
+                self._zoom_factor = pct / 100.0
             except ValueError:
                 self._zoom_factor = None
+        self.refresh()
+
+    def set_zoom_percent(self, percent: float | None) -> None:
+        if percent is None:
+            self._zoom_factor = None
+        else:
+            self._zoom_factor = max(0.25, min(3.0, float(percent) / 100.0))
         self.refresh()
 
     def set_show_grid(self, show: bool) -> None:
         self._show_grid = show
         self.refresh()
 
-    def _canvas_to_rel(self, x: int, y: int) -> tuple[float, float]:
+    def _event_canvas_xy(self, event: tk.Event) -> tuple[float, float]:
+        return float(self.canvas.canvasx(event.x)), float(self.canvas.canvasy(event.y))
+
+    def _canvas_to_rel(self, cx: float, cy: float) -> tuple[float, float]:
         rx0, ry0, rw, rh = self._preview_rect
-        return (x - rx0) / max(float(rw), 1.0), (y - ry0) / max(float(rh), 1.0)
+        return (cx - rx0) / max(float(rw), 1.0), (cy - ry0) / max(float(rh), 1.0)
 
     def _rel_to_canvas(self, rx: float, ry: float) -> tuple[float, float]:
         rx0, ry0, rw, rh = self._preview_rect
@@ -218,16 +278,17 @@ class StudioCanvasView(ttk.LabelFrame):
     def layer_box_rel(self, lay: Layer) -> tuple[float, float, float, float]:
         return LayerEngine.get_layer_rect_rel(self.get_doc(), lay, target_width=800, target_height=600)
 
-    def _hit_handle(self, px: float, py: float, radius_px: float = 10.0) -> str | None:
+    def _hit_handle(self, px: float, py: float, radius_px: float = 11.0) -> str | None:
         for name, (hx, hy) in self._handle_positions.items():
-            if abs(px - hx) <= radius_px and abs(py - hy) <= radius_px:
+            rad = radius_px + 2.0 if name == "rot" else radius_px
+            if abs(px - hx) <= rad and abs(py - hy) <= rad:
                 return name
         return None
 
     def _hit_test(self, rel_x: float, rel_y: float) -> int | None:
         return LayerEngine.hit_test_layers(self.get_doc(), rel_x, rel_y, target_width=800, target_height=600)
 
-    def _draw_brush_cursor(self, x: int, y: int) -> None:
+    def _draw_brush_cursor(self, cx: float, cy: float) -> None:
         self.canvas.delete("brush_cursor")
         if self._active_tool not in ("brush", "eraser", "clone") or self._preview_pil is None:
             return
@@ -236,8 +297,8 @@ class StudioCanvasView(ttk.LabelFrame):
         disp_w = max(1, self._preview_rect[2])
         r = max(2.0, (size_px * disp_w / max(float(doc.width), 1.0)) / 2.0)
         outline = "#f87171" if self._active_tool == "eraser" else ("#fbbf24" if self._active_tool == "clone" else col)
-        self.canvas.create_oval(x - r, y - r, x + r, y + r, outline="#0b0f15", width=3, tags="brush_cursor")
-        self.canvas.create_oval(x - r, y - r, x + r, y + r, outline=outline, width=1.5, tags="brush_cursor")
+        self.canvas.create_oval(cx - r, cy - r, cx + r, cy + r, outline="#0b0f15", width=3, tags="brush_cursor")
+        self.canvas.create_oval(cx - r, cy - r, cx + r, cy + r, outline=outline, width=1.5, tags="brush_cursor")
 
     def _draw_selection_overlay(self, sel: SelectionShape) -> None:
         if not sel.is_valid():
@@ -258,22 +319,27 @@ class StudioCanvasView(ttk.LabelFrame):
             fn(p0[0], p0[1], p1[0], p1[1], outline="#38bdf8", width=1.5, dash=(5, 4), tags="sel_overlay")
 
     def _on_motion(self, event: tk.Event) -> None:
-        self._last_hover_px = (event.x, event.y)
+        cx, cy = self._event_canvas_xy(event)
+        self._last_hover_px = (cx, cy)
+        if self._space_pan_active:
+            self._safe_set_cursor("fleur")
+            return
         if self._active_tool in ("brush", "eraser", "clone"):
-            self._draw_brush_cursor(event.x, event.y)
+            self._draw_brush_cursor(cx, cy)
             return
         if self._drag_mode is not None or self._active_tool != "select":
             return
-        handle = self._hit_handle(event.x, event.y)
+        handle = self._hit_handle(cx, cy)
         if handle:
             self._safe_set_cursor(HANDLE_CURSORS.get(handle, ""))
             return
         self._safe_set_cursor("")
 
     def _on_double_click(self, event: tk.Event) -> None:
-        if self._active_tool != "select" or self._preview_pil is None:
+        if self._active_tool != "select" or self._preview_pil is None or self._space_pan_active:
             return
-        rel_x, rel_y = self._canvas_to_rel(event.x, event.y)
+        cx, cy = self._event_canvas_xy(event)
+        rel_x, rel_y = self._canvas_to_rel(cx, cy)
         hit = self._hit_test(rel_x, rel_y)
         if hit is not None:
             doc = self.get_doc()
@@ -284,7 +350,15 @@ class StudioCanvasView(ttk.LabelFrame):
     def _on_press(self, event: tk.Event) -> None:
         if self._preview_pil is None:
             return
-        rel_x, rel_y = self._canvas_to_rel(event.x, event.y)
+
+        # Leertaste + Ziehen = Arbeitsfläche verschieben (Pan)
+        if self._space_pan_active:
+            self._drag_mode = "pan"
+            self.canvas.scan_mark(event.x, event.y)
+            return
+
+        cx, cy = self._event_canvas_xy(event)
+        rel_x, rel_y = self._canvas_to_rel(cx, cy)
 
         if self._active_tool in SELECTION_TOOLS:
             rx = max(0.0, min(1.0, rel_x))
@@ -308,8 +382,8 @@ class StudioCanvasView(ttk.LabelFrame):
                 return
             self._drag_mode = "clone"
             self._stroke_points_rel = [(rel_x, rel_y)]
-            self._stroke_last_px = (float(event.x), float(event.y))
-            self._draw_brush_cursor(event.x, event.y)
+            self._stroke_last_px = (cx, cy)
+            self._draw_brush_cursor(cx, cy)
             return
 
         if self._active_tool in ("brush", "eraser"):
@@ -317,8 +391,8 @@ class StudioCanvasView(ttk.LabelFrame):
                 return
             self._drag_mode = "stroke"
             self._stroke_points_rel = [(rel_x, rel_y)]
-            self._stroke_last_px = (float(event.x), float(event.y))
-            self._draw_brush_cursor(event.x, event.y)
+            self._stroke_last_px = (cx, cy)
+            self._draw_brush_cursor(cx, cy)
             return
 
         if self._active_tool != "select":
@@ -340,7 +414,14 @@ class StudioCanvasView(ttk.LabelFrame):
         if sel_idx is not None and 0 <= sel_idx < len(doc.layers):
             lay = doc.layers[sel_idx]
             if lay.visible and not lay.locked:
-                handle = self._hit_handle(event.x, event.y, radius_px=11.0)
+                handle = self._hit_handle(cx, cy, radius_px=11.0)
+                if handle == "rot":
+                    self._drag_mode = "rotate"
+                    self._drag_handle = "rot"
+                    self._rot_center_px = self._rel_to_canvas(lay.x_rel, lay.y_rel)
+                    self._drag_snapshot_taken = False
+                    self._safe_set_cursor("exchange")
+                    return
                 if handle is not None:
                     self._drag_mode = "resize"
                     self._drag_handle = handle
@@ -373,7 +454,12 @@ class StudioCanvasView(ttk.LabelFrame):
     def _on_drag(self, event: tk.Event) -> None:
         if self._drag_mode is None:
             return
-        rel_x, rel_y = self._canvas_to_rel(event.x, event.y)
+        if self._drag_mode == "pan":
+            self.canvas.scan_dragto(event.x, event.y, gain=1)
+            return
+
+        cx, cy = self._event_canvas_xy(event)
+        rel_x, rel_y = self._canvas_to_rel(cx, cy)
 
         if self._drag_mode == "select_shape":
             rx = max(0.0, min(1.0, rel_x))
@@ -384,8 +470,8 @@ class StudioCanvasView(ttk.LabelFrame):
                 if len(self._sel_lasso_rel) >= 2:
                     pts: list[float] = []
                     for px_r, py_r in self._sel_lasso_rel:
-                        cx, cy = self._rel_to_canvas(px_r, py_r)
-                        pts.extend([cx, cy])
+                        px_c, py_c = self._rel_to_canvas(px_r, py_r)
+                        pts.extend([px_c, py_c])
                     self.canvas.create_line(pts, fill="#38bdf8", width=1.5, dash=(4, 3), tags="sel_preview")
             else:
                 p0 = self._rel_to_canvas(*self._sel_start_rel)
@@ -402,11 +488,11 @@ class StudioCanvasView(ttk.LabelFrame):
             if self._stroke_last_px is not None:
                 line_col = "#fbbf24" if self._drag_mode == "clone" else ("#f87171" if self._active_tool == "eraser" else col)
                 self.canvas.create_line(
-                    self._stroke_last_px[0], self._stroke_last_px[1], event.x, event.y,
+                    self._stroke_last_px[0], self._stroke_last_px[1], cx, cy,
                     fill=line_col, width=lw, capstyle=tk.ROUND, smooth=True, tags="stroke_preview",
                 )
-            self._stroke_last_px = (float(event.x), float(event.y))
-            self._draw_brush_cursor(event.x, event.y)
+            self._stroke_last_px = (cx, cy)
+            self._draw_brush_cursor(cx, cy)
             return
 
         idx = self.get_selected_idx()
@@ -420,6 +506,12 @@ class StudioCanvasView(ttk.LabelFrame):
         if not self._drag_snapshot_taken:
             self.on_before_change()
             self._drag_snapshot_taken = True
+
+        if self._drag_mode == "rotate":
+            shift_held = bool(int(getattr(event, "state", 0)) & 0x0001)
+            lay.rotation = compute_rotated_angle(self._rot_center_px, (cx, cy), snap_15=shift_held)
+            self.on_layer_changed()
+            return
 
         if self._drag_mode == "resize" and self._drag_handle is not None:
             compute_resized_layer_geometry(
@@ -449,10 +541,15 @@ class StudioCanvasView(ttk.LabelFrame):
             self.on_layer_changed()
 
     def _on_release(self, event: tk.Event) -> None:
+        if self._drag_mode == "pan":
+            self._drag_mode = None
+            return
+
         if self._drag_mode == "select_shape":
             self._drag_mode = None
             self.canvas.delete("sel_preview")
-            rx, ry = self._canvas_to_rel(event.x, event.y)
+            cx, cy = self._event_canvas_xy(event)
+            rx, ry = self._canvas_to_rel(cx, cy)
             rx = max(0.0, min(1.0, rx))
             ry = max(0.0, min(1.0, ry))
             if self._active_tool == "select_lasso":
@@ -494,6 +591,15 @@ class StudioCanvasView(ttk.LabelFrame):
         delta = delta_override if delta_override is not None else getattr(event, "delta", 0)
         step = 1 if delta > 0 else -1
 
+        # Strg + Mausrad = Arbeitsfläche zoomen (wie in Word / Photoshop)
+        if bool(int(getattr(event, "state", 0)) & 0x0004):
+            cur = self._zoom_factor if self._zoom_factor is not None else 1.0
+            new_pct = max(25, min(300, int(round(cur * 100)) + step * 10))
+            self.set_zoom_percent(new_pct)
+            if self.on_zoom_synced:
+                self.on_zoom_synced(new_pct)
+            return
+
         if self._active_tool in ("brush", "eraser", "clone") and self.on_brush_size_delta:
             self.on_brush_size_delta(step * 4)
             if self._last_hover_px is not None:
@@ -527,6 +633,7 @@ class StudioCanvasView(ttk.LabelFrame):
         doc = self.get_doc()
 
         if not doc.layers and doc.bg_texture == "none" and not doc.bg_transparent and not doc.bg_image_path:
+            self.canvas.configure(scrollregion=(0, 0, cw, ch))
             self.canvas.create_text(
                 cw / 2,
                 ch / 2,
@@ -541,16 +648,22 @@ class StudioCanvasView(ttk.LabelFrame):
             rendered = LayerEngine.render_image(doc, target_width=800, target_height=600, show_checkerboard=True)
             if self._zoom_factor is None:
                 disp = rendered.copy()
-                disp.thumbnail((max(80, cw - 20), max(80, ch - 20)))
+                disp.thumbnail((max(80, cw - 28), max(80, ch - 44)))
             else:
-                zw = max(80, int(rendered.width * self._zoom_factor))
-                zh = max(60, int(rendered.height * self._zoom_factor))
+                zw = max(80, int(round(rendered.width * self._zoom_factor)))
+                zh = max(60, int(round(rendered.height * self._zoom_factor)))
                 disp = rendered.resize((zw, zh), Image.Resampling.BILINEAR)
 
             self._preview_pil = disp
             self._preview_photo = ImageTk.PhotoImage(disp)
-            rx0 = (cw - disp.width) // 2
-            ry0 = (ch - disp.height) // 2
+
+            pad = 36
+            scroll_w = max(cw, disp.width + 2 * pad)
+            scroll_h = max(ch, disp.height + 2 * pad)
+            self.canvas.configure(scrollregion=(0, 0, scroll_w, scroll_h))
+
+            rx0 = (scroll_w - disp.width) // 2
+            ry0 = (scroll_h - disp.height) // 2
             self._preview_rect = (rx0, ry0, disp.width, disp.height)
             self.canvas.create_image(rx0, ry0, anchor=tk.NW, image=self._preview_photo)
 
@@ -576,7 +689,7 @@ class StudioCanvasView(ttk.LabelFrame):
                     self.canvas.create_rectangle(
                         px0, py0, px1, py1, outline=outline_col, width=2, dash=(6, 3)
                     )
-                    handles = {
+                    handles: dict[str, tuple[float, float]] = {
                         "nw": (px0, py0),
                         "n": (pmx, py0),
                         "ne": (px1, py0),
@@ -586,8 +699,19 @@ class StudioCanvasView(ttk.LabelFrame):
                         "sw": (px0, py1),
                         "w": (px0, pmy),
                     }
+                    # Runder Dreh-Anfasser über der oberen Mitte (nur wenn entsperrt)
+                    if not lay.locked:
+                        rot_x, rot_y = pmx, py0 - 22.0
+                        handles["rot"] = (rot_x, rot_y)
+                        self.canvas.create_line(pmx, py0, rot_x, rot_y + 6, fill=outline_col, width=1.5)
+                        self.canvas.create_oval(
+                            rot_x - 6, rot_y - 6, rot_x + 6, rot_y + 6,
+                            fill=PALETTE["coral"], outline="#061316", width=1.5,
+                        )
                     self._handle_positions = handles
                     for hname, (hx, hy) in handles.items():
+                        if hname == "rot":
+                            continue
                         hs = 5 if len(hname) == 2 else 4
                         self.canvas.create_rectangle(
                             hx - hs, hy - hs, hx + hs, hy + hs, fill=outline_col, outline="#061316", width=1

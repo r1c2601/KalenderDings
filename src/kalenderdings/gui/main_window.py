@@ -1161,6 +1161,7 @@ class KalenderDingsApp(tk.Tk):
                 self.var_status.set(f"● Studio-Collage für {MONTH_SHORT_DE[month]} übernommen & gespeichert.")
             self._refresh_preview()
 
+        existing_img = self.back_images.get(month) if side == "back" else self.month_images.get(month)
         CollageDialog(
             self,
             app_data_dir=self.app_data_dir,
@@ -1171,6 +1172,7 @@ class KalenderDingsApp(tk.Tk):
             on_apply=_on_apply,
             on_settings_changed=self._reload_providers,
             side=side,
+            existing_page_image=existing_img,
         )
 
     def _clear_month_image(self) -> None:

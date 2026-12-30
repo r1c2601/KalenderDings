@@ -41,6 +41,32 @@ from kalenderdings.gui.studio.ps_toolbar import PSToolbar
 from kalenderdings.gui.theme import PALETTE, apply_ultrachic_theme
 
 
+
+def attach_page_background_layer(doc: LayerDocument, image_path: Path, lock: bool = True) -> Layer:
+    """Legt ein bestehendes Seitenbild als unterste, bearbeitbare Ebene 'Seiten-Hintergrund' an (oder aktualisiert sie)."""
+    doc.bg_image_path = None
+    doc.bg_transparent = False
+    existing = next((l for l in doc.layers if l.name == "Seiten-Hintergrund"), None)
+    if existing is not None:
+        existing.image_path = image_path
+        existing.processed_path = None
+        return existing
+    bg_lay = Layer(
+        name="Seiten-Hintergrund",
+        kind="image",
+        image_path=image_path,
+        x_rel=0.5,
+        y_rel=0.5,
+        width_rel=1.0,
+        height_rel=1.0,
+        border_px=0,
+        shadow=False,
+        locked=lock,
+    )
+    doc.layers.insert(0, bg_lay)
+    return bg_lay
+
+
 class CollageDialog(tk.Toplevel):
     """Eigenständiges, voll maximier- & ablegbares Photoshop2go-Studio (v1.0.0)."""
 
@@ -55,6 +81,7 @@ class CollageDialog(tk.Toplevel):
         on_apply: Callable[[Path], None],
         on_settings_changed: Callable[[], None] | None = None,
         side: str = "front",
+        existing_page_image: Path | None = None,
     ) -> None:
         super().__init__(parent)
         self.side = side
@@ -82,9 +109,17 @@ class CollageDialog(tk.Toplevel):
         self._active_selection: SelectionShape | None = None
 
         loaded = self.project_store.load(year, month, side=side)
+        self._pending_new_page_bg: Path | None = None
         if loaded is not None:
             self.doc = loaded
-            init_msg = f"Projekt geladen ({month_label} {year}{side_suffix}, {len(loaded.layers)} Ebenen) • V/B/E/O/N/T/I • Pfeile=1px • Strg=Fein"
+            init_msg = f"Projekt geladen ({month_label} {year}{side_suffix}, {len(loaded.layers)} Ebenen) • Dreh-Knopf = Rotieren • Leertaste = Pan"
+            if existing_page_image and existing_page_image.exists():
+                # Prüfen, ob im Hauptfenster ein NEUES Bild (nicht das eigene gerenderte Studio-Exportbild) liegt
+                is_own_export = existing_page_image.name.startswith(f"collage_{year}_{month:02d}")
+                cur_bg = next((l for l in self.doc.layers if l.name in ("Seiten-Hintergrund", "KI-Hintergrund")), None)
+                already_same = cur_bg is not None and cur_bg.image_path == existing_page_image
+                if not is_own_export and not already_same:
+                    self._pending_new_page_bg = existing_page_image
         else:
             col_cfg = self.settings_store.load().get("collage", {})
             def_tex = str(col_cfg.get("default_texture", "transparent"))
@@ -95,7 +130,11 @@ class CollageDialog(tk.Toplevel):
                 bg_texture=def_tex,
                 bg_transparent=(def_tex == "transparent"),
             )
-            init_msg = "Links 'Foto' (O), 'Pinsel' (B), 'Radier' (E) oder Datei (.kdsd) öffnen • Pfeile = 1px • Strg = Feinmodus"
+            if existing_page_image and existing_page_image.exists():
+                attach_page_background_layer(self.doc, existing_page_image, lock=True)
+                init_msg = "Seitenbild als gesperrten 'Seiten-Hintergrund' übernommen (🔒 zum Entsperren) – jetzt Text oder Motive draufsetzen!"
+            else:
+                init_msg = "Links 'Foto' (O), 'Pinsel' (B), 'Radier' (E) oder Datei (.kdsd) öffnen • Pfeile = 1px • Strg = Feinmodus"
 
         self.selected_layer_idx: int | None = len(self.doc.layers) - 1 if self.doc.layers else None
         self._undo_stack: list[LayerDocument] = []
@@ -107,6 +146,8 @@ class CollageDialog(tk.Toplevel):
         self._reload_providers()
         self._sync_ui()
         self._bind_shortcuts()
+        if self._pending_new_page_bg is not None:
+            self.after(200, self._prompt_adopt_new_page_bg)
 
     def _build_ui(self) -> None:
         self.options_bar = PSOptionsBar(
@@ -116,7 +157,7 @@ class CollageDialog(tk.Toplevel):
             on_export_flat=self._export_flat_dialog,
             on_apply_template=self._apply_studio_template,
             on_apply_layout=self._apply_preset,
-            on_zoom_change=lambda z: self.canvas_view.set_zoom(z),
+            on_zoom_change=self._on_options_zoom_change,
             on_grid_toggle=lambda g: self.canvas_view.set_show_grid(g),
             on_undo=self._undo,
             on_redo=self._redo,
@@ -132,13 +173,30 @@ class CollageDialog(tk.Toplevel):
         footer = ttk.Frame(self, padding=(10, 6))
         footer.pack(side=tk.BOTTOM, fill=tk.X)
         ttk.Label(footer, textvariable=self.var_status, foreground=PALETTE["fg_secondary"]).pack(side=tk.LEFT)
+
         ttk.Button(footer, text="Schließen", command=self.destroy).pack(side=tk.RIGHT, padx=(6, 0))
         ttk.Button(
             footer,
             text="Speichern & für diese Seite übernehmen",
             style="Accent.TButton",
             command=self._apply_collage,
-        ).pack(side=tk.RIGHT)
+        ).pack(side=tk.RIGHT, padx=(10, 0))
+
+        # Word-Stil Zoom-Schieberegler am unteren Rand (25%–300% + Einpassen)
+        self._zoom_syncing = False
+        self.var_zoom_slider = tk.IntVar(value=100)
+        self.var_zoom_lbl = tk.StringVar(value="Einp.")
+        z_bar = ttk.Frame(footer)
+        z_bar.pack(side=tk.RIGHT, padx=(8, 4))
+        ttk.Button(z_bar, text="Einp.", style="Mini.TButton", width=5, command=self._zoom_fit).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(z_bar, text="−", style="Mini.TButton", width=2, command=lambda: self._step_zoom(-10)).pack(side=tk.LEFT)
+        ttk.Scale(
+            z_bar, from_=25, to=300, variable=self.var_zoom_slider, length=120, command=self._on_zoom_slider
+        ).pack(side=tk.LEFT, padx=4)
+        ttk.Button(z_bar, text="+", style="Mini.TButton", width=2, command=lambda: self._step_zoom(10)).pack(side=tk.LEFT)
+        ttk.Label(z_bar, textvariable=self.var_zoom_lbl, width=5, anchor=tk.E, foreground=PALETTE["teal_bright"]).pack(
+            side=tk.LEFT, padx=(4, 0)
+        )
 
         workspace = ttk.Frame(self, padding=(8, 2, 8, 2))
         workspace.pack(fill=tk.BOTH, expand=True)
@@ -209,8 +267,79 @@ class CollageDialog(tk.Toplevel):
             on_selection_changed=self._on_selection_changed,
             on_clone_stroke=self._on_clone_stroke,
             on_clone_source_set=lambda pt: self.var_status.set(f'🩹 Kopierstempel-Quelle gesetzt ({int(pt[0]*100)}%, {int(pt[1]*100)}%) – jetzt malen!'),
+            on_zoom_synced=self._sync_zoom_controls,
         )
         self.canvas_view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+
+    def _prompt_adopt_new_page_bg(self) -> None:
+        img = self._pending_new_page_bg
+        self._pending_new_page_bg = None
+        if img is None or not img.exists():
+            return
+        if messagebox.askyesno(
+            "Neues Seitenbild übernehmen?",
+            f"Auf dieser Seite liegt ein neues Bild vor ({img.name}).\n\n"
+            "Soll es als bearbeitbare Ebene 'Seiten-Hintergrund' nach ganz unten gelegt werden?\n"
+            "(Deine bestehenden Texte & Ebenen darüber bleiben vollständig erhalten.)",
+            parent=self,
+        ):
+            self._push_undo()
+            attach_page_background_layer(self.doc, img, lock=True)
+            self.var_status.set(f"🖼 '{img.name}' als Ebene 'Seiten-Hintergrund' übernommen.")
+            self._sync_ui()
+
+    def _on_space_down(self, event: tk.Event) -> None:
+        if self._is_text_input_focused(event):
+            return
+        self.canvas_view.set_space_pan(True)
+
+    def _on_space_up(self, _event: tk.Event) -> None:
+        self.canvas_view.set_space_pan(False)
+
+    def _zoom_fit(self) -> None:
+        self._zoom_syncing = True
+        try:
+            self.var_zoom_slider.set(100)
+            self.var_zoom_lbl.set("Einp.")
+            self.options_bar.var_zoom.set("Einpassen")
+        finally:
+            self._zoom_syncing = False
+        self.canvas_view.set_zoom_percent(None)
+
+    def _step_zoom(self, delta: int) -> None:
+        cur = int(self.var_zoom_slider.get())
+        new_pct = max(25, min(300, cur + delta))
+        self._sync_zoom_controls(new_pct)
+        self.canvas_view.set_zoom_percent(new_pct)
+
+    def _on_zoom_slider(self, _val: str) -> None:
+        if self._zoom_syncing:
+            return
+        pct = max(25, min(300, int(round(float(self.var_zoom_slider.get())))))
+        self.var_zoom_lbl.set(f"{pct}%")
+        self.options_bar.var_zoom.set(f"{pct}%")
+        self.canvas_view.set_zoom_percent(pct)
+
+    def _on_options_zoom_change(self, label: str) -> None:
+        if label == "Einpassen":
+            self._zoom_fit()
+            return
+        try:
+            pct = max(25, min(300, int(label.rstrip("%").strip())))
+            self._sync_zoom_controls(pct)
+            self.canvas_view.set_zoom_percent(pct)
+        except ValueError:
+            self._zoom_fit()
+
+    def _sync_zoom_controls(self, pct: int) -> None:
+        self._zoom_syncing = True
+        try:
+            self.var_zoom_slider.set(pct)
+            self.var_zoom_lbl.set(f"{pct}%")
+            self.options_bar.var_zoom.set(f"{pct}%")
+        finally:
+            self._zoom_syncing = False
 
     def _toggle_fullscreen(self) -> None:
         self._is_fullscreen = not self._is_fullscreen
@@ -224,6 +353,8 @@ class CollageDialog(tk.Toplevel):
         self.bind("<Control-d>", lambda _e: self._duplicate_layer())
         self.bind("<Control-D>", lambda _e: self._duplicate_layer())
         self.bind("<F11>", lambda _e: self._toggle_fullscreen())
+        self.bind("<KeyPress-space>", self._on_space_down)
+        self.bind("<KeyRelease-space>", self._on_space_up)
         self.bind("<Escape>", lambda _e: self._on_escape_key())
         self.bind("<Delete>", lambda e: self._on_delete_key(e))
         self.bind("<BackSpace>", lambda e: self._on_delete_key(e))

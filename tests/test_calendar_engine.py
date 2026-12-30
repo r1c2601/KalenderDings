@@ -667,3 +667,49 @@ def test_v110_gemini_header_selection_clone_styles_and_ai_bg_layer(tmp_path) -> 
     assert loaded.layers[0].stroke_px == 4
     assert loaded.layers[0].glow_px == 8
     assert loaded.layers[0].gradient_overlay is True
+
+
+def test_v111_zoom_rotate_handle_skew_and_page_bg_carryover(tmp_path) -> None:
+    from PIL import Image
+
+    from kalenderdings.core.renderer.layer_engine import Layer, LayerDocument, LayerEngine
+    from kalenderdings.core.renderer.project_store import StudioProjectStore
+    from kalenderdings.gui.studio.canvas_view import compute_rotated_angle
+    from kalenderdings.gui.studio.studio_window import attach_page_background_layer
+
+    # 1. Dreh-Anfasser Berechnung (0° oben, 90° rechts -> -90° PIL, 15°-Snap)
+    assert abs(compute_rotated_angle((100.0, 100.0), (100.0, 20.0), snap_15=False) - 0.0) < 0.2
+    assert abs(compute_rotated_angle((100.0, 100.0), (180.0, 100.0), snap_15=False) - (-90.0)) < 0.2
+    snapped = compute_rotated_angle((100.0, 100.0), (120.0, 25.0), snap_15=True)
+    assert abs(snapped % 15.0) < 1e-6
+
+    # 2. Neigen (Skew X / Y) rendern + im ProjectStore speichern/laden
+    doc = LayerDocument(width=600, height=450, bg_transparent=True, bg_texture="transparent")
+    txt = Layer(name="Titel", kind="text", text="SCHRAEG 2027", font_size=48, skew_x=22.0, skew_y=-8.0)
+    doc.layers.append(txt)
+    rendered = LayerEngine.render_image(doc, 600, 450, show_checkerboard=False)
+    assert rendered.size == (600, 450)
+
+    store = StudioProjectStore(tmp_path / "projects")
+    store.save(2027, 2, doc)
+    loaded = store.load(2027, 2)
+    assert loaded is not None
+    assert abs(loaded.layers[0].skew_x - 22.0) < 0.01
+    assert abs(loaded.layers[0].skew_y - (-8.0)) < 0.01
+
+    # 3. Seiten-Hintergrund automatisch als unterste gesperrte Ebene mitnehmen (Text bleibt oben drüber!)
+    bg_a = tmp_path / "ai_bg_1.png"
+    bg_b = tmp_path / "ai_bg_2.png"
+    Image.new("RGB", (400, 300), (20, 80, 120)).save(bg_a)
+    Image.new("RGB", (400, 300), (160, 60, 40)).save(bg_b)
+
+    attach_page_background_layer(doc, bg_a, lock=True)
+    assert doc.layers[0].name == "Seiten-Hintergrund"
+    assert doc.layers[0].locked is True
+    assert doc.layers[1].name == "Titel"
+
+    # Austausch gegen neues Hintergrundbild bewahrt den Text darüber!
+    attach_page_background_layer(doc, bg_b, lock=True)
+    assert len(doc.layers) == 2
+    assert doc.layers[0].image_path == bg_b
+    assert doc.layers[1].name == "Titel"

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import math
+
 import uuid
 from dataclasses import dataclass, field
 from io import BytesIO
@@ -58,6 +60,8 @@ class Layer:
     width_rel: float = 0.45
     height_rel: float | None = None
     rotation: float = 0.0
+    skew_x: float = 0.0
+    skew_y: float = 0.0
     crop_box: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
     crop_focus: str = "top"
     border_px: int = 8
@@ -125,6 +129,55 @@ def _hex_to_rgb(color: str) -> tuple[int, int, int]:
 def _load_font(size: int, font_family: str = "") -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
     return load_font_by_name(font_family, size)
 
+
+
+
+def _apply_skew(card: Image.Image, skew_x_deg: float, skew_y_deg: float) -> Image.Image:
+    """Neigt (schrägstellt) eine Ebene horizontal (skew_x) und/oder vertikal (skew_y) um ihr Zentrum."""
+    sx = max(-45.0, min(45.0, float(skew_x_deg)))
+    sy = max(-45.0, min(45.0, float(skew_y_deg)))
+    if abs(sx) < 0.1 and abs(sy) < 0.1:
+        return card
+    cur = card.convert("RGBA")
+    w, h = cur.size
+    kx = math.tan(math.radians(sx))
+    ky = math.tan(math.radians(sy))
+
+    # Vorwärts-Transformation um das Zentrum (cx, cy):
+    # x' = x + kx * (y - cy), y' = y + ky * (x - cx)
+    # Neue Bounding-Box aus den 4 Ecken bestimmen
+    cx, cy = w / 2.0, h / 2.0
+    corners = [(0.0, 0.0), (float(w), 0.0), (float(w), float(h)), (0.0, float(h))]
+    t_corners = [
+        ((x - cx) + kx * (y - cy), ky * (x - cx) + (y - cy))
+        for x, y in corners
+    ]
+    min_x = min(p[0] for p in t_corners)
+    max_x = max(p[0] for p in t_corners)
+    min_y = min(p[1] for p in t_corners)
+    max_y = max(p[1] for p in t_corners)
+    nw = max(4, int(math.ceil(max_x - min_x)))
+    nh = max(4, int(math.ceil(max_y - min_y)))
+    ncx, ncy = nw / 2.0, nh / 2.0
+
+    # Inverse Matrix für Pillow AFFINE: (x_src, y_src) aus (x_dst, y_dst)
+    # [1, kx; ky, 1]^-1 = 1/det * [1, -kx; -ky, 1]
+    det = 1.0 - kx * ky
+    if abs(det) < 1e-4:
+        return cur
+    inv_a = 1.0 / det
+    inv_b = -kx / det
+    inv_d = -ky / det
+    inv_e = 1.0 / det
+    inv_c = cx - (inv_a * ncx + inv_b * ncy)
+    inv_f = cy - (inv_d * ncx + inv_e * ncy)
+
+    return cur.transform(
+        (nw, nh),
+        Image.Transform.AFFINE,
+        (inv_a, inv_b, inv_c, inv_d, inv_e, inv_f),
+        resample=Image.Resampling.BICUBIC,
+    )
 
 
 def _apply_layer_styles(card: Image.Image, layer: Layer, scale: float) -> Image.Image:
@@ -420,6 +473,8 @@ class LayerEngine:
                 card = card.resize((tw, th), Image.Resampling.LANCZOS)
             card = _apply_layer_mask(card, layer.mask_path)
             card = _apply_layer_styles(card, layer, scale)
+            if abs(layer.skew_x) > 0.1 or abs(layer.skew_y) > 0.1:
+                card = _apply_skew(card, layer.skew_x, layer.skew_y)
             if abs(layer.rotation) > 0.1:
                 card = card.rotate(layer.rotation, resample=Image.Resampling.BICUBIC, expand=True)
             dx = int(canvas_w * layer.x_rel - card.width / 2)
@@ -471,6 +526,8 @@ class LayerEngine:
                 card = _apply_rounded_and_feather(card, 0, int(layer.feather_px * scale))
             card = _apply_layer_mask(card, layer.mask_path)
             card = _apply_layer_styles(card, layer, scale)
+            if abs(layer.skew_x) > 0.1 or abs(layer.skew_y) > 0.1:
+                card = _apply_skew(card, layer.skew_x, layer.skew_y)
             if abs(layer.rotation) > 0.1:
                 card = card.rotate(layer.rotation, resample=Image.Resampling.BICUBIC, expand=True)
             dx = int(canvas_w * layer.x_rel - card.width / 2)
@@ -499,6 +556,8 @@ class LayerEngine:
             cdraw.text((tx, ty), layer.text, font=font, fill=layer.text_color)
             card = _apply_layer_mask(card, layer.mask_path)
             card = _apply_layer_styles(card, layer, scale)
+            if abs(layer.skew_x) > 0.1 or abs(layer.skew_y) > 0.1:
+                card = _apply_skew(card, layer.skew_x, layer.skew_y)
             if abs(layer.rotation) > 0.1:
                 card = card.rotate(layer.rotation, resample=Image.Resampling.BICUBIC, expand=True)
             dx = int(canvas_w * layer.x_rel - card.width / 2)
@@ -625,6 +684,8 @@ class LayerEngine:
             shadow.paste(card, (spad, spad), card)
             card = shadow
 
+        if abs(layer.skew_x) > 0.1 or abs(layer.skew_y) > 0.1:
+            card = _apply_skew(card, layer.skew_x, layer.skew_y)
         if abs(layer.rotation) > 0.1:
             card = card.rotate(layer.rotation, resample=Image.Resampling.BICUBIC, expand=True)
 

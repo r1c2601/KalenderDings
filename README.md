@@ -1,6 +1,11 @@
-# KalenderDings v1.1.0
+# KalenderDings v1.1.1
 
 Desktop-Kalendergenerator für **A4 bis A0** im ultrachicken Darkmode – mit eigenem **Flieger-Tauben-Logo (`kalenderdings.ico` + `kalenderpiep.png`)**, 3-Sekunden-Splashscreen, voll maximier- & ablegbarem **Photoshop-Studio**, Transparenz-/Frame-Effekten, Studio-Vorlagen und 14-Seiten-PDF.
+
+## Neu in v1.1.1 (Word-Zoom, Dreh-Anfasser + Neigen & Seitenbild-Mitnahme)
+- **Word-Stil Zoom-Schieberegler am unteren Rand:** Stufenloses Zoomen von **25 % bis 300 %** (plus `−`/`+`, `Einp.` und `Strg`+Mausrad) mit automatischen **Scrollbalken** und **Leertaste + Mausziehen** zum Verschieben der gezoomten Arbeitsfläche.
+- **Direktes Drehen & Neigen (Skew):** Runder **Dreh-Knopf** direkt über der oberen Mitte jedes ausgewählten Elements (`Shift` rastet in 15°-Schritten ein) sowie **Neigen X / Y (°)** (`-45°` bis `+45°`) im Tab `Ebene` – komplett in `.kdsd` speicherbar.
+- **Automatische Hintergrund-Mitnahme aus dem Kalender-Designer:** Liegt auf einem Monat bereits ein Foto oder KI-Hintergrund, nimmt das Studio ihn automatisch als unterste gesperrte Ebene (`Seiten-Hintergrund`) mit; bei einem neu erzeugten Seitenbild fragt das Studio nach, ob es als neue Hintergrund-Ebene unter deine bestehenden Texte gelegt werden soll.
 
 ## Neu in v1.1.0 (KI-Updates, KI-BG als Ebene & Photoshop2go Paket B Teil 1)
 - **Aktualisierte KI-Anbieter & sichere Header-Auth:** Pollinations.ai bleibt kostenloser Standard; Google Gemini / Imagen nutzt jetzt standardmäßig `imagen-4.0-fast-generate-001` (inkl. automatischer Migration alter Einstellungen), unterstützt zusätzlich native `gemini-*`-Bildmodelle über `:generateContent` und sendet den API-Key sicher im HTTP-Header (`x-goog-api-key`) statt in der URL.
