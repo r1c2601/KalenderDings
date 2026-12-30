@@ -40,17 +40,23 @@ def invert_mask(mask_path: Path) -> None:
         inv.save(mask_path, format="PNG")
 
 
-def _make_brush_tip(diameter: int, hardness: float, opacity: float) -> Image.Image:
-    d = max(2, int(diameter))
+def _make_brush_tip_ellipse(
+    diam_x: int, diam_y: int, hardness: float, opacity: float
+) -> Image.Image:
+    """Erzeugt eine weiche/harte Pinselspitze mit exakter X/Y-Ausdehnung (verhindert Verzerrung auf flachen Ebenen)."""
+    dx = max(2, int(diam_x))
+    dy = max(2, int(diam_y))
     h = max(0.0, min(1.0, float(hardness)))
     op = max(0.02, min(1.0, float(opacity)))
 
-    blur_r = (1.0 - h) * (d * 0.32)
+    min_d = min(dx, dy)
+    blur_r = (1.0 - h) * (min_d * 0.28)
     pad = int(math.ceil(blur_r * 2.2)) + 2
-    size = d + 2 * pad
-    tip = Image.new("L", (size, size), 0)
+    w = dx + 2 * pad
+    hh = dy + 2 * pad
+    tip = Image.new("L", (w, hh), 0)
     draw = ImageDraw.Draw(tip)
-    draw.ellipse([pad, pad, pad + d - 1, pad + d - 1], fill=int(round(255 * op)))
+    draw.ellipse([pad, pad, pad + dx - 1, pad + dy - 1], fill=int(round(255 * op)))
     if blur_r >= 0.6:
         tip = tip.filter(ImageFilter.GaussianBlur(radius=blur_r))
     return tip
@@ -85,20 +91,30 @@ def apply_stroke_to_mask(
     hardness: float = 0.55,
     opacity: float = 0.85,
     reveal: bool = False,
+    diam_x_rel: float | None = None,
+    diam_y_rel: float | None = None,
 ) -> Path:
+    """Malt zerstörungsfrei auf eine Ebenenmaske. Mit diam_x_rel/diam_y_rel bleibt der Kreis auch auf schmalen Textfeldern exakt rund."""
     ensure_white_mask(mask_path)
     with Image.open(mask_path) as src:
         mask = src.convert("L")
 
     w, h = mask.size
-    diameter = max(4, int(round(radius_rel * 2.0 * min(w, h))))
-    tip = _make_brush_tip(diameter, hardness=hardness, opacity=opacity)
+    if diam_x_rel is not None and diam_y_rel is not None:
+        dx = max(2, int(round(diam_x_rel * w)))
+        dy = max(2, int(round(diam_y_rel * h)))
+    else:
+        d = max(4, int(round(radius_rel * 2.0 * min(w, h))))
+        dx = d
+        dy = d
+
+    tip = _make_brush_tip_ellipse(dx, dy, hardness=hardness, opacity=opacity)
     tw, th = tip.size
     val = 255 if reveal else 0
     color_patch = Image.new("L", (tw, th), val)
 
     pts_px = [(rx * w, ry * h) for rx, ry in points_rel]
-    stamps = _interpolate_points(pts_px, spacing_px=max(2.0, diameter * 0.22))
+    stamps = _interpolate_points(pts_px, spacing_px=max(1.5, min(dx, dy) * 0.22))
 
     for cx, cy in stamps:
         ox = int(round(cx - tw / 2))
@@ -118,18 +134,27 @@ def apply_stroke_to_paint_layer(
     opacity: float = 0.90,
     erase: bool = False,
     canvas_size: tuple[int, int] = (1600, 1200),
+    diam_x_rel: float | None = None,
+    diam_y_rel: float | None = None,
 ) -> Path:
     ensure_paint_canvas(paint_path, size=canvas_size)
     with Image.open(paint_path) as src:
         canvas = src.convert("RGBA")
 
     w, h = canvas.size
-    diameter = max(4, int(round(radius_rel * 2.0 * min(w, h))))
-    tip = _make_brush_tip(diameter, hardness=hardness, opacity=opacity)
+    if diam_x_rel is not None and diam_y_rel is not None:
+        dx = max(2, int(round(diam_x_rel * w)))
+        dy = max(2, int(round(diam_y_rel * h)))
+    else:
+        d = max(4, int(round(radius_rel * 2.0 * min(w, h))))
+        dx = d
+        dy = d
+
+    tip = _make_brush_tip_ellipse(dx, dy, hardness=hardness, opacity=opacity)
     tw, th = tip.size
 
     pts_px = [(rx * w, ry * h) for rx, ry in points_rel]
-    stamps = _interpolate_points(pts_px, spacing_px=max(2.0, diameter * 0.20))
+    stamps = _interpolate_points(pts_px, spacing_px=max(1.5, min(dx, dy) * 0.20))
 
     if erase:
         alpha = canvas.getchannel("A")

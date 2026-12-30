@@ -58,6 +58,7 @@ class PSRightDock(ttk.Frame):
         on_invert_mask: Callable[[], None],
         on_remove_mask: Callable[[], None],
         on_add_paint_layer: Callable[[], None],
+        on_brush_size_changed: Callable[[int], None] | None = None,
     ) -> None:
         super().__init__(parent, width=340)
         self.pack_propagate(False)
@@ -66,6 +67,7 @@ class PSRightDock(ttk.Frame):
         self.on_layer_props_changed = on_layer_props_changed
         self.on_texture_change = on_texture_change
         self.on_generate_ai_bg = on_generate_ai_bg
+        self.on_brush_size_changed = on_brush_size_changed
         self._syncing = False
 
         self.var_opacity = tk.IntVar(value=100)
@@ -77,7 +79,8 @@ class PSRightDock(ttk.Frame):
         self.var_caption = tk.StringVar(value="")
         self.var_font_family = tk.StringVar(value=DEFAULT_FONT_LABEL)
 
-        self.var_brush_size = tk.IntVar(value=42)
+        self.var_brush_size = tk.IntVar(value=24)
+        self.var_brush_size_lbl = tk.StringVar(value="24 px")
         self.var_brush_hardness = tk.IntVar(value=55)
         self.var_brush_opacity = tk.IntVar(value=85)
         self.var_brush_color = tk.StringVar(value="#14b8a6")
@@ -151,8 +154,15 @@ class PSRightDock(ttk.Frame):
         t_br = ttk.Frame(nb, padding=8, style="Card.TFrame")
         nb.add(t_br, text="Pinsel")
 
-        ttk.Label(t_br, text="Größe (px):", style="Card.TLabel").grid(row=0, column=0, sticky=tk.W, pady=2)
-        ttk.Scale(t_br, from_=4, to=180, variable=self.var_brush_size).grid(row=0, column=1, sticky=tk.EW, pady=2)
+        ttk.Label(t_br, text="Größe:", style="Card.TLabel").grid(row=0, column=0, sticky=tk.W, pady=2)
+        bs_wrap = ttk.Frame(t_br, style="Card.TFrame")
+        bs_wrap.grid(row=0, column=1, sticky=tk.EW, pady=2)
+        ttk.Scale(
+            bs_wrap, from_=4, to=220, variable=self.var_brush_size, command=self._on_brush_slider
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Label(bs_wrap, textvariable=self.var_brush_size_lbl, style="Muted.TLabel", width=6).pack(
+            side=tk.RIGHT, padx=(4, 0)
+        )
 
         ttk.Label(t_br, text="Härte (%):", style="Card.TLabel").grid(row=1, column=0, sticky=tk.W, pady=2)
         ttk.Scale(t_br, from_=0, to=100, variable=self.var_brush_hardness).grid(row=1, column=1, sticky=tk.EW, pady=2)
@@ -453,3 +463,14 @@ class PSRightDock(ttk.Frame):
         lay.contrast = max(0.2, min(2.0, self.var_contrast.get() / 100.0))
         lay.saturation = max(0.0, min(2.0, self.var_saturation.get() / 100.0))
         lay.color_filter = self.var_filter.get()
+
+    def _on_brush_slider(self, _val: str) -> None:
+        px = max(4, min(220, int(round(float(self.var_brush_size.get())))))
+        self.var_brush_size_lbl.set(f"{px} px")
+        if self.on_brush_size_changed:
+            self.on_brush_size_changed(px)
+
+    def set_brush_size(self, px: int) -> None:
+        val = max(4, min(220, int(px)))
+        self.var_brush_size.set(val)
+        self.var_brush_size_lbl.set(f"{val} px")

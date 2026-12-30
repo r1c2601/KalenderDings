@@ -26,6 +26,7 @@ class PSOptionsBar(tk.Frame):
         on_redo: Callable[[], None],
         on_toggle_fullscreen: Callable[[], None],
         on_open_settings: Callable[[], None],
+        on_brush_size_change: Callable[[int], None] | None = None,
     ) -> None:
         super().__init__(
             parent,
@@ -43,6 +44,8 @@ class PSOptionsBar(tk.Frame):
         self.var_tool_badge = tk.StringVar(value="↖ Schieben (V)")
         self.var_zoom = tk.StringVar(value="Einpassen")
         self.var_grid = tk.BooleanVar(value=False)
+        self.var_brush_px = tk.IntVar(value=24)
+        self.on_brush_size_change = on_brush_size_change
 
         file_mb = tk.Menubutton(
             self,
@@ -80,7 +83,23 @@ class PSOptionsBar(tk.Frame):
             font=("Segoe UI", 8, "bold"),
             padx=7,
             pady=2,
-        ).pack(side=tk.LEFT, padx=(0, 6))
+        ).pack(side=tk.LEFT, padx=(0, 5))
+
+        tk.Label(self, text="Ø:", bg=PALETTE["bg_card"], fg=PALETTE["fg_secondary"], font=("Segoe UI", 8)).pack(
+            side=tk.LEFT, padx=(0, 2)
+        )
+        sp_b = ttk.Spinbox(
+            self,
+            from_=4,
+            to=220,
+            increment=2,
+            textvariable=self.var_brush_px,
+            width=4,
+            command=self._emit_brush_size,
+        )
+        sp_b.pack(side=tk.LEFT, padx=(0, 6))
+        sp_b.bind("<Return>", lambda _e: self._emit_brush_size())
+        sp_b.bind("<FocusOut>", lambda _e: self._emit_brush_size())
 
         tk.Label(self, text="Vorlage:", bg=PALETTE["bg_card"], fg=PALETTE["fg_secondary"], font=("Segoe UI", 8)).pack(
             side=tk.LEFT, padx=(0, 3)
@@ -137,3 +156,13 @@ class PSOptionsBar(tk.Frame):
 
     def _emit_layout(self) -> None:
         self.on_apply_layout(self.current_layout_key())
+
+    def set_brush_size(self, px: int) -> None:
+        self.var_brush_px.set(max(4, min(220, int(px))))
+
+    def _emit_brush_size(self) -> None:
+        if self.on_brush_size_change:
+            try:
+                self.on_brush_size_change(max(4, min(220, int(self.var_brush_px.get()))))
+            except (tk.TclError, ValueError):
+                pass

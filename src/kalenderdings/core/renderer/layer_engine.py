@@ -409,22 +409,26 @@ class LayerEngine:
             dy = int(canvas_h * layer.y_rel - card.height / 2)
             return card, dx, dy
 
-        # 2. TEXT-EBENE
+        # 2. TEXT-EBENE (mit exaktem bbox-Offset -> schneidet Buchstaben & Zahlen NIE unten ab!)
         if layer.kind == "text":
             if not layer.text.strip():
                 return None
             font = _load_font(max(12, int(layer.font_size * scale)), layer.font_family)
-            tmp = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
+            tmp = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
             draw = ImageDraw.Draw(tmp)
             bbox = draw.textbbox((0, 0), layer.text, font=font)
-            tw = max(10, bbox[2] - bbox[0] + 20)
-            th = max(10, bbox[3] - bbox[1] + 20)
+            pad = max(10, int(14 * scale))
+            tw = max(12, int(bbox[2] - bbox[0]) + 2 * pad)
+            th = max(12, int(bbox[3] - bbox[1]) + 2 * pad)
             card = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
             cdraw = ImageDraw.Draw(card)
+            tx = pad - bbox[0]
+            ty = pad - bbox[1]
             if layer.shadow:
                 sa = max(30, min(255, int(layer.shadow_opacity * 255)))
-                cdraw.text((12, 12), layer.text, font=font, fill=(0, 0, 0, sa))
-            cdraw.text((10, 10), layer.text, font=font, fill=layer.text_color)
+                sh_off = max(2, int(3 * scale))
+                cdraw.text((tx + sh_off, ty + sh_off), layer.text, font=font, fill=(0, 0, 0, sa))
+            cdraw.text((tx, ty), layer.text, font=font, fill=layer.text_color)
             card = _apply_layer_mask(card, layer.mask_path)
             if abs(layer.rotation) > 0.1:
                 card = card.rotate(layer.rotation, resample=Image.Resampling.BICUBIC, expand=True)
@@ -466,7 +470,9 @@ class LayerEngine:
 
         focus_map = {"center": (0.5, 0.5), "top": (0.5, 0.15), "bottom": (0.5, 0.85)}
         centering = focus_map.get(layer.crop_focus, (0.5, 0.5))
-        is_cutout = layer.processed_path is not None and layer.processed_path.exists()
+        alpha_extrema = im.getchannel("A").getextrema()
+        has_transparency = alpha_extrema[0] < 245
+        is_cutout = (layer.processed_path is not None and layer.processed_path.exists()) or has_transparency
 
         rad_px = max(0, int(layer.corner_radius * scale))
         feather_px = max(0, int(layer.feather_px * scale))
@@ -579,3 +585,70 @@ class LayerEngine:
         blended_rgba = blended_rgb.convert("RGBA")
         blended_rgba.putalpha(full_ov.getchannel("A"))
         return Image.alpha_composite(canvas, blended_rgba)
+
+    @staticmethod
+    def get_layer_rect_rel(
+        doc: LayerDocument,
+        layer: Layer,
+        target_width: int = 800,
+        target_height: int = 600,
+    ) -> tuple[float, float, float, float]:
+        """Liefert die exakte gerenderte Bounding-Box (x0, y0, x1, y1) einer Ebene in relativen Koordinaten [0..1]."""
+        scale = target_width / max(float(doc.width), 1.0)
+        res = LayerEngine._render_single_layer(layer, target_width, target_height, scale)
+        if res is not None:
+            card, dx, dy = res
+            return (
+                dx / float(target_width),
+                dy / float(target_height),
+                (dx + card.width) / float(target_width),
+                (dy + card.height) / float(target_height),
+            )
+        w = max(0.06, layer.width_rel)
+        h = layer.height_rel if layer.height_rel is not None else (0.22 if layer.kind == "empty" else w * 0.78)
+        return (layer.x_rel - w / 2, layer.y_rel - h / 2, layer.x_rel + w / 2, layer.y_rel + h / 2)
+
+    @staticmethod
+    def hit_test_layers(
+        doc: LayerDocument,
+        rel_x: float,
+        rel_y: float,
+        target_width: int = 800,
+        target_height: int = 600,
+    ) -> int | None:
+        """Photoshop-Auto-Auswahl: Klickt durch transparente Pixel (z. B. leeres Rahmen-Inneres oder PNG-Ecken) hindurch!"""
+        px = int(round(rel_x * target_width))
+        py = int(round(rel_y * target_height))
+        scale = target_width / max(float(doc.width), 1.0)
+
+        for idx in range(len(doc.layers) - 1, -1, -1):
+            lay = doc.layers[idx]
+            if not lay.visible or lay.opacity <= 0.01:
+                continue
+            res = LayerEngine._render_single_layer(lay, target_width, target_height, scale)
+            if res is None:
+                continue
+            card, dx, dy = res
+            lx = px - dx
+            ly = py - dy
+            if not (0 <= lx < card.width and 0 <= ly < card.height):
+                continue
+
+            # Bei Text reicht die kompakte Text-Box (damit man auch zwischen Buchstaben bequem klicken kann)
+            if lay.kind == "text":
+                return idx
+
+            # Für Fotos, leere Rahmen und Mal-Ebenen: prüfe echten Alpha-Wert (inkl. kleiner 3px-Toleranz für dünne Linien)
+            alpha = card.getchannel("A")
+            hit_alpha = False
+            rad = 4 if lay.kind == "empty" else 1
+            for oy in range(max(0, ly - rad), min(card.height, ly + rad + 1)):
+                for ox in range(max(0, lx - rad), min(card.width, lx + rad + 1)):
+                    if alpha.getpixel((ox, oy)) > 12:
+                        hit_alpha = True
+                        break
+                if hit_alpha:
+                    break
+            if hit_alpha:
+                return idx
+        return None

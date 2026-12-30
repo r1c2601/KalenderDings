@@ -103,10 +103,11 @@ class StudioCanvasView(ttk.LabelFrame):
         on_brush_stroke: Callable[[str, list[tuple[float, float]]], None] | None = None,
         on_edit_text_layer: Callable[[int], None] | None = None,
         get_brush_preview: Callable[[], tuple[int, str]] | None = None,
+        on_brush_size_delta: Callable[[int], None] | None = None,
     ) -> None:
         super().__init__(
             parent,
-            text="Arbeitsfläche (Anfasser = Größe • Ziehen = Schieben • Strg = Feinmodus • Alt = ohne Snap • Pfeile = 1px)",
+            text="Arbeitsfläche (Anfasser = Größe • Ziehen = Schieben • Strg = Fein • Alt = ohne Snap • Pinsel + Rad = Ø)",
             padding=8,
         )
         self.get_doc = get_doc
@@ -118,6 +119,7 @@ class StudioCanvasView(ttk.LabelFrame):
         self.on_brush_stroke = on_brush_stroke
         self.on_edit_text_layer = on_edit_text_layer
         self.get_brush_preview = get_brush_preview
+        self.on_brush_size_delta = on_brush_size_delta
 
         self._preview_pil: Image.Image | None = None
         self._preview_photo: ImageTk.PhotoImage | None = None
@@ -137,12 +139,14 @@ class StudioCanvasView(ttk.LabelFrame):
 
         self._stroke_points_rel: list[tuple[float, float]] = []
         self._stroke_last_px: tuple[float, float] | None = None
+        self._last_hover_px: tuple[int, int] | None = None
 
         self.canvas = tk.Canvas(self, bg="#0b0f15", highlightthickness=0)
         self.canvas.pack(fill=tk.BOTH, expand=True)
 
         self.canvas.bind("<Configure>", lambda _e: self.refresh())
         self.canvas.bind("<Motion>", self._on_motion)
+        self.canvas.bind("<Leave>", lambda _e: self.canvas.delete("brush_cursor"))
         self.canvas.bind("<ButtonPress-1>", self._on_press)
         self.canvas.bind("<Double-Button-1>", self._on_double_click)
         self.canvas.bind("<B1-Motion>", self._on_drag)
@@ -168,8 +172,9 @@ class StudioCanvasView(ttk.LabelFrame):
 
     def set_tool(self, tool: str) -> None:
         self._active_tool = tool
+        self.canvas.delete("brush_cursor")
         if tool in ("brush", "eraser"):
-            self._safe_set_cursor("circle")
+            self._safe_set_cursor("crosshair")
         elif tool != "select":
             self._safe_set_cursor("crosshair")
         else:
@@ -194,22 +199,7 @@ class StudioCanvasView(ttk.LabelFrame):
         return (x - rx0) / max(float(rw), 1.0), (y - ry0) / max(float(rh), 1.0)
 
     def layer_box_rel(self, lay: Layer) -> tuple[float, float, float, float]:
-        w = max(0.06, lay.width_rel)
-        if lay.kind == "text":
-            doc = self.get_doc()
-            est_w = max(0.16, min(0.96, (len(lay.text) * lay.font_size * 0.56 + 30) / max(float(doc.width), 1.0)))
-            est_h = max(0.06, min(0.60, (lay.font_size * 1.35 + 24) / max(float(doc.height), 1.0)))
-            w = max(w * 0.5, est_w)
-            h = est_h
-        elif lay.kind == "paint":
-            h = lay.height_rel if lay.height_rel is not None else 1.0
-        elif lay.height_rel is not None:
-            h = max(0.05, lay.height_rel)
-        elif lay.kind == "empty":
-            h = 0.22
-        else:
-            h = w * (1.16 if lay.polaroid_style else 0.78)
-        return (lay.x_rel - w / 2, lay.y_rel - h / 2, lay.x_rel + w / 2, lay.y_rel + h / 2)
+        return LayerEngine.get_layer_rect_rel(self.get_doc(), lay, target_width=800, target_height=600)
 
     def _hit_handle(self, px: float, py: float, radius_px: float = 10.0) -> str | None:
         for name, (hx, hy) in self._handle_positions.items():
@@ -217,44 +207,46 @@ class StudioCanvasView(ttk.LabelFrame):
                 return name
         return None
 
-    def _hit_test(self, rel_x: float, rel_y: float, prefer_selected: bool = True) -> int | None:
+    def _hit_test(self, rel_x: float, rel_y: float) -> int | None:
+        """Photoshop-Alpha-Hit-Test: Klickt durch transparente Rahmen-Mitten & PNG-Ecken direkt auf Elemente darunter!"""
+        return LayerEngine.hit_test_layers(self.get_doc(), rel_x, rel_y, target_width=800, target_height=600)
+
+    def _draw_brush_cursor(self, x: int, y: int) -> None:
+        self.canvas.delete("brush_cursor")
+        if self._active_tool not in ("brush", "eraser") or self._preview_pil is None:
+            return
         doc = self.get_doc()
-        if prefer_selected:
-            sel = self.get_selected_idx()
-            if sel is not None and 0 <= sel < len(doc.layers):
-                lay = doc.layers[sel]
-                if lay.visible:
-                    x0, y0, x1, y1 = self.layer_box_rel(lay)
-                    if x0 <= rel_x <= x1 and y0 <= rel_y <= y1:
-                        return sel
-        for idx in range(len(doc.layers) - 1, -1, -1):
-            lay = doc.layers[idx]
-            if not lay.visible:
-                continue
-            x0, y0, x1, y1 = self.layer_box_rel(lay)
-            if x0 <= rel_x <= x1 and y0 <= rel_y <= y1:
-                return idx
-        return None
+        size_px, col = self.get_brush_preview() if self.get_brush_preview else (24, "#14b8a6")
+        disp_w = max(1, self._preview_rect[2])
+        r = max(2.0, (size_px * disp_w / max(float(doc.width), 1.0)) / 2.0)
+        outline = "#f87171" if self._active_tool == "eraser" else col
+        self.canvas.create_oval(
+            x - r, y - r, x + r, y + r,
+            outline="#0b0f15", width=3, tags="brush_cursor",
+        )
+        self.canvas.create_oval(
+            x - r, y - r, x + r, y + r,
+            outline=outline, width=1.5, tags="brush_cursor",
+        )
 
     def _on_motion(self, event: tk.Event) -> None:
+        self._last_hover_px = (event.x, event.y)
+        if self._active_tool in ("brush", "eraser"):
+            self._draw_brush_cursor(event.x, event.y)
+            return
         if self._drag_mode is not None or self._active_tool != "select":
             return
         handle = self._hit_handle(event.x, event.y)
         if handle:
             self._safe_set_cursor(HANDLE_CURSORS.get(handle, ""))
             return
-        if self._preview_pil is not None:
-            rel_x, rel_y = self._canvas_to_rel(event.x, event.y)
-            if self._hit_test(rel_x, rel_y, prefer_selected=True) is not None:
-                self._safe_set_cursor("fleur")
-                return
         self._safe_set_cursor("")
 
     def _on_double_click(self, event: tk.Event) -> None:
         if self._active_tool != "select" or self._preview_pil is None:
             return
         rel_x, rel_y = self._canvas_to_rel(event.x, event.y)
-        hit = self._hit_test(rel_x, rel_y, prefer_selected=True)
+        hit = self._hit_test(rel_x, rel_y)
         if hit is not None:
             doc = self.get_doc()
             if doc.layers[hit].kind == "text" and self.on_edit_text_layer:
@@ -272,13 +264,7 @@ class StudioCanvasView(ttk.LabelFrame):
             self._drag_mode = "stroke"
             self._stroke_points_rel = [(rel_x, rel_y)]
             self._stroke_last_px = (float(event.x), float(event.y))
-            size_px, col = self.get_brush_preview() if self.get_brush_preview else (24, "#14b8a6")
-            r = max(2, int(size_px * self._preview_rect[2] / 1600.0 / 2.0))
-            outline = "#ef4444" if self._active_tool == "eraser" else col
-            self.canvas.create_oval(
-                event.x - r, event.y - r, event.x + r, event.y + r,
-                outline=outline, width=1, tags="stroke_preview",
-            )
+            self._draw_brush_cursor(event.x, event.y)
             return
 
         if self._active_tool != "select":
@@ -313,7 +299,7 @@ class StudioCanvasView(ttk.LabelFrame):
         if not (0.0 <= rel_x <= 1.0 and 0.0 <= rel_y <= 1.0):
             return
 
-        hit = self._hit_test(rel_x, rel_y, prefer_selected=True)
+        hit = self._hit_test(rel_x, rel_y)
         if hit is not None:
             self.on_select_layer(hit)
             lay = doc.layers[hit]
@@ -334,9 +320,10 @@ class StudioCanvasView(ttk.LabelFrame):
 
         if self._drag_mode == "stroke":
             self._stroke_points_rel.append((rel_x, rel_y))
+            doc = self.get_doc()
+            size_px, col = self.get_brush_preview() if self.get_brush_preview else (24, "#14b8a6")
+            lw = max(2, int(round(size_px * self._preview_rect[2] / max(float(doc.width), 1.0))))
             if self._stroke_last_px is not None:
-                size_px, col = self.get_brush_preview() if self.get_brush_preview else (24, "#14b8a6")
-                lw = max(2, int(size_px * self._preview_rect[2] / 1600.0))
                 line_col = "#f87171" if self._active_tool == "eraser" else col
                 self.canvas.create_line(
                     self._stroke_last_px[0],
@@ -350,6 +337,7 @@ class StudioCanvasView(ttk.LabelFrame):
                     tags="stroke_preview",
                 )
             self._stroke_last_px = (float(event.x), float(event.y))
+            self._draw_brush_cursor(event.x, event.y)
             return
 
         idx = self.get_selected_idx()
@@ -408,6 +396,16 @@ class StudioCanvasView(ttk.LabelFrame):
             self._safe_set_cursor("")
 
     def _on_wheel(self, event: tk.Event, delta_override: int | None = None) -> None:
+        delta = delta_override if delta_override is not None else getattr(event, "delta", 0)
+        step = 1 if delta > 0 else -1
+
+        # Im Pinsel-/Radierer-Modus ändert das Mausrad direkt die Pinselgröße!
+        if self._active_tool in ("brush", "eraser") and self.on_brush_size_delta:
+            self.on_brush_size_delta(step * 4)
+            if self._last_hover_px is not None:
+                self._draw_brush_cursor(*self._last_hover_px)
+            return
+
         idx = self.get_selected_idx()
         doc = self.get_doc()
         if idx is None or not (0 <= idx < len(doc.layers)):
@@ -415,8 +413,6 @@ class StudioCanvasView(ttk.LabelFrame):
         lay = doc.layers[idx]
         if lay.locked:
             return
-        delta = delta_override if delta_override is not None else getattr(event, "delta", 0)
-        step = 1 if delta > 0 else -1
         self.on_before_change()
         shift_held = bool(getattr(event, "state", 0) & 0x0001)
         if shift_held:
@@ -502,5 +498,7 @@ class StudioCanvasView(ttk.LabelFrame):
                         self.canvas.create_rectangle(
                             hx - hs, hy - hs, hx + hs, hy + hs, fill=outline_col, outline="#061316", width=1
                         )
+            if self._active_tool in ("brush", "eraser") and self._last_hover_px is not None:
+                self._draw_brush_cursor(*self._last_hover_px)
         except Exception as exc:
             self.canvas.create_text(cw / 2, ch / 2, text=str(exc), fill="#f87171")

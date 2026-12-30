@@ -119,6 +119,7 @@ class CollageDialog(tk.Toplevel):
             on_redo=self._redo,
             on_toggle_fullscreen=self._toggle_fullscreen,
             on_open_settings=lambda: self._open_settings("collage"),
+            on_brush_size_change=self._set_brush_size,
         )
         self.options_bar.pack(side=tk.TOP, fill=tk.X, padx=8, pady=(6, 4))
 
@@ -175,6 +176,7 @@ class CollageDialog(tk.Toplevel):
             on_invert_mask=self._invert_layer_mask,
             on_remove_mask=self._remove_layer_mask,
             on_add_paint_layer=self._add_paint_layer,
+            on_brush_size_changed=self._on_dock_brush_size,
         )
         self.right_dock.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
 
@@ -192,6 +194,7 @@ class CollageDialog(tk.Toplevel):
                 int(self.right_dock.var_brush_size.get()),
                 self.right_dock.var_brush_color.get(),
             ),
+            on_brush_size_delta=self._nudge_brush_size,
         )
         self.canvas_view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
@@ -208,6 +211,10 @@ class CollageDialog(tk.Toplevel):
         self.bind("<Control-D>", lambda _e: self._duplicate_layer())
         self.bind("<F11>", lambda _e: self._toggle_fullscreen())
         self.bind("<Escape>", lambda _e: self._exit_fullscreen_if_active())
+        self.bind("<plus>", lambda e: self._brush_key_delta(e, 4))
+        self.bind("<minus>", lambda e: self._brush_key_delta(e, -4))
+        self.bind("<bracketright>", lambda e: self._brush_key_delta(e, 4))
+        self.bind("<bracketleft>", lambda e: self._brush_key_delta(e, -4))
 
         self.bind("<Left>", lambda e: self._nudge_selected(e, -1, 0))
         self.bind("<Right>", lambda e: self._nudge_selected(e, 1, 0))
@@ -372,6 +379,25 @@ class CollageDialog(tk.Toplevel):
             lay.name = f"Text: {lay.text[:16]}"
             self._sync_ui()
 
+
+    def _set_brush_size(self, px: int) -> None:
+        val = max(4, min(220, int(px)))
+        self.right_dock.set_brush_size(val)
+        self.options_bar.set_brush_size(val)
+
+    def _on_dock_brush_size(self, px: int) -> None:
+        self.options_bar.set_brush_size(px)
+
+    def _nudge_brush_size(self, delta: int) -> None:
+        cur = int(self.right_dock.var_brush_size.get())
+        self._set_brush_size(cur + delta)
+        self.var_status.set(f"🖌 Pinsel-/Radierer-Größe: {self.right_dock.var_brush_size.get()} px")
+
+    def _brush_key_delta(self, event: tk.Event, delta: int) -> None:
+        if self._is_text_input_focused(event):
+            return
+        self._nudge_brush_size(delta)
+
     def _pick_brush_color(self) -> None:
         chosen = colorchooser.askcolor(initialcolor=self.right_dock.var_brush_color.get(), parent=self)
         if chosen and chosen[1]:
@@ -489,14 +515,17 @@ class CollageDialog(tk.Toplevel):
             bw = max(0.01, bx1 - bx0)
             bh = max(0.01, by1 - by0)
             local_pts = [((rx - bx0) / bw, (ry - by0) / bh) for rx, ry in points_rel]
-            radius_rel = (size_px / max(float(self.doc.width), 1.0)) / (2.0 * min(bw, bh))
+            # Exakte kreisrunde Größe in Canvas-Pixeln (unabhängig vom Seitenverhältnis der Ebene!)
+            diam_x_rel = max(0.004, min(1.0, size_px / max(1.0, bw * self.doc.width)))
+            diam_y_rel = max(0.004, min(1.0, size_px / max(1.0, bh * self.doc.height)))
             apply_stroke_to_mask(
                 lay.mask_path,
                 local_pts,
-                radius_rel=max(0.005, min(0.45, radius_rel)),
                 hardness=hardness,
                 opacity=opacity,
                 reveal=reveal,
+                diam_x_rel=diam_x_rel,
+                diam_y_rel=diam_y_rel,
             )
             action_lbl = "eingeblendet" if reveal else "ausgeblendet"
             self.var_status.set(f"🎭 Maske auf '{lay.name}' {action_lbl} (zerstörungsfrei).")
@@ -531,16 +560,18 @@ class CollageDialog(tk.Toplevel):
         bw = max(0.01, bx1 - bx0)
         bh = max(0.01, by1 - by0)
         local_pts = [((rx - bx0) / bw, (ry - by0) / bh) for rx, ry in points_rel]
-        radius_rel = (size_px / max(float(self.doc.width), 1.0)) / (2.0 * min(bw, bh))
+        diam_x_rel = max(0.004, min(1.0, size_px / max(1.0, bw * self.doc.width)))
+        diam_y_rel = max(0.004, min(1.0, size_px / max(1.0, bh * self.doc.height)))
         apply_stroke_to_paint_layer(
             lay.paint_path,
             local_pts,
             color_hex=color_hex,
-            radius_rel=max(0.004, min(0.30, radius_rel)),
             hardness=hardness,
             opacity=opacity,
             erase=(tool == "eraser"),
             canvas_size=(self.doc.width, self.doc.height),
+            diam_x_rel=diam_x_rel,
+            diam_y_rel=diam_y_rel,
         )
         self.var_status.set(f"🖌 Pinselstrich auf '{lay.name}' übernommen.")
         self._sync_ui()
@@ -611,15 +642,24 @@ class CollageDialog(tk.Toplevel):
         if not paths:
             return
         self._push_undo()
-        for p in paths:
+        for idx, p in enumerate(paths):
             path = Path(p)
-            self.doc.layers.append(Layer(name=path.name, kind="image", image_path=path))
+            offset = (idx % 5) * 0.03
+            self.doc.layers.append(
+                Layer(
+                    name=path.name,
+                    kind="image",
+                    image_path=path,
+                    x_rel=min(0.85, 0.5 + offset),
+                    y_rel=min(0.85, 0.5 + offset),
+                    width_rel=0.48,
+                    height_rel=None,
+                    border_px=0,
+                    shadow=False,
+                )
+            )
         self.selected_layer_idx = len(self.doc.layers) - 1
-        LayerEngine.apply_layout_preset(
-            self.doc,
-            self.options_bar.current_layout_key(),
-            border_px=int(self.right_dock.var_border.get()),
-        )
+        self.var_status.set(f"🖼 {len(paths)} Foto(s) unbeschnitten im Original-Seitenverhältnis eingefügt.")
         self._sync_ui()
 
     def _add_empty_layer(self) -> None:

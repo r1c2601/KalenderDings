@@ -1,6 +1,11 @@
-# KalenderDings v1.0.0
+# KalenderDings v1.0.1
 
 Desktop-Kalendergenerator für **A4 bis A0** im ultrachicken Darkmode – mit eigenem **Flieger-Tauben-Logo (`kalenderdings.ico` + `kalenderpiep.png`)**, 3-Sekunden-Splashscreen, voll maximier- & ablegbarem **Photoshop-Studio**, Transparenz-/Frame-Effekten, Studio-Vorlagen und 14-Seiten-PDF.
+
+## Hotfix v1.0.1 (Praxis-Fixes aus deinem Test)
+- **Kein Abschneiden mehr bei Text & neuen Fotos:** Exakter `textbbox`-Offset verhindert abgeschnittene Unterlängen/Zahlen; neue Fotos über `+Foto` werden im Original-Seitenverhältnis (`height_rel=None`) ohne Zwangs-Crop eingefügt.
+- **Photoshop-Durchklicken durch transparente Bereiche:** Pixel-genauer Alpha-Hit-Test (`hit_test_layers`) klickt durch leere Rahmen-Mitten und transparente PNG-Ecken direkt auf Text oder Fotos darunter.
+- **Präziser, kreisrunder & direkt einstellbarer Pinsel/Radierer:** Exakte X/Y-Kompensation (auch auf schmalen Textfeldern exakt so groß wie der Live-Kreis am Mauszeiger), Größen-Spinbox `Ø:` direkt oben in der Optionsleiste, Live-px-Wert im Tab `Pinsel` sowie Größenänderung per Mausrad und `+`/`-`.
 
 ## Neu in v1.0.0 (Photoshop2go Paket A + `.kdsd` / `.kdgd`)
 - **Präzisions-Positionierung & Komfort:**

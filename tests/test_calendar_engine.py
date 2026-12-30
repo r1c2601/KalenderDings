@@ -546,3 +546,52 @@ def test_v100_precision_move_masks_brush_fonts_and_kdsd_kdgd(tmp_path) -> None:
     assert 1 in b_out and b_out[1].exists()
     restored_studio = StudioProjectStore(app_data_b / "projects").load(2027, 0, side="front")
     assert restored_studio is not None and len(restored_studio.layers) == 3
+
+
+def test_v101_text_not_clipped_alpha_hit_through_frame_and_round_eraser(tmp_path) -> None:
+    from PIL import Image
+
+    from kalenderdings.core.renderer.brush_engine import apply_stroke_to_mask, ensure_white_mask
+    from kalenderdings.core.renderer.layer_engine import Layer, LayerDocument, LayerEngine
+
+    # 1. Text wird unten NICHT abgeschnitten (unterste Zeile der Text-Karte muss transparentes Padding haben!)
+    doc = LayerDocument(width=800, height=600, bg_transparent=True, bg_texture="transparent")
+    txt = Layer(name="Titel", kind="text", text="Kalender 2027 gypq", x_rel=0.5, y_rel=0.5, font_size=60, shadow=False)
+    doc.layers.append(txt)
+    res = LayerEngine._render_single_layer(txt, 800, 600, 1.0)
+    assert res is not None
+    card, _dx, _dy = res
+    alpha = card.getchannel("A")
+    # Unterste Pixelzeile muss komplett 0 (freies Padding) sein -> nichts abgeschnitten!
+    bottom_row_max = max(alpha.getpixel((x, card.height - 1)) for x in range(card.width))
+    assert bottom_row_max == 0
+
+    # 2. Alpha-Hit-Test: Leerer Deko-Rahmen liegt ÜBER dem Text, Klick in der Mitte greift DURCH auf den Text!
+    frame = Layer(
+        name="Deko-Rahmen",
+        kind="empty",
+        x_rel=0.5,
+        y_rel=0.5,
+        width_rel=0.95,
+        height_rel=0.93,
+        frame_style="double",
+        border_px=4,
+        fill_alpha=0.0,
+    )
+    doc.layers.append(frame)  # liegt ÜBER dem Text!
+    hit_idx = LayerEngine.hit_test_layers(doc, 0.5, 0.5, target_width=800, target_height=600)
+    assert hit_idx == 0  # trifft den Text (Index 0), NICHT den transparenten Innenraum des Rahmens!
+
+    # 3. Präziser Radierer auf schmalem Textfeld: 20px-Radierer löscht NICHT das ganze Wort!
+    mask_p = tmp_path / "txt_mask.png"
+    ensure_white_mask(mask_p, size=(1024, 1024))
+    bx0, by0, bx1, by1 = LayerEngine.get_layer_rect_rel(doc, txt, 800, 600)
+    bw = bx1 - bx0
+    bh = by1 - by0
+    diam_x_rel = 20.0 / (bw * 800.0)
+    diam_y_rel = 20.0 / (bh * 600.0)
+    # Nur ganz links (x=0.1) radieren -> rechts (x=0.85) muss vollständig erhalten (255) bleiben!
+    apply_stroke_to_mask(mask_p, [(0.1, 0.5)], hardness=1.0, opacity=1.0, reveal=False, diam_x_rel=diam_x_rel, diam_y_rel=diam_y_rel)
+    with Image.open(mask_p) as m_im:
+        assert m_im.getpixel((int(0.1 * 1024), 512)) == 0
+        assert m_im.getpixel((int(0.85 * 1024), 512)) == 255
