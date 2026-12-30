@@ -138,7 +138,7 @@ class CollageDialog(tk.Toplevel):
         win_w = min(1340, sw)
         win_h = min(820, sh)
         self.geometry(f"{win_w}x{win_h}+20+15")
-        self.minsize(960, 600)
+        self.minsize(1120, 680)
         self.resizable(True, True)
         apply_ultrachic_theme(self)
         apply_window_icon(self)
@@ -295,8 +295,9 @@ class CollageDialog(tk.Toplevel):
         self.toolbar = PSToolbar(
             workspace,
             on_tool_action=self._on_toolbar_action,
-            on_pick_fg_color=self._pick_layer_color,
+            on_pick_fg_color=self._pick_brush_color,
             on_pick_bg_color=self._pick_bg_color,
+            on_swap_fg_bg=self._swap_fg_bg_colors,
         )
         self.toolbar.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 8))
 
@@ -903,11 +904,8 @@ class CollageDialog(tk.Toplevel):
         self.right_dock.refresh_list(self.doc.layers, self.selected_layer_idx)
         lay = self._get_selected_layer()
         self.right_dock.sync_from_layer(lay)
-        if lay is not None:
-            fg = lay.text_color if lay.kind == "text" else lay.border_color
-            self.toolbar.update_swatches(fg, self.doc.bg_color)
-        else:
-            self.toolbar.update_swatches("#ffffff", self.doc.bg_color)
+        fg = self.right_dock.var_brush_color.get() or "#14b8a6"
+        self.toolbar.update_swatches(fg, self.doc.bg_color)
         self.canvas_view.refresh()
 
     def _select_layer(self, idx: int | None) -> None:
@@ -971,6 +969,16 @@ class CollageDialog(tk.Toplevel):
         chosen = colorchooser.askcolor(initialcolor=self.right_dock.var_brush_color.get(), parent=self)
         if chosen and chosen[1]:
             self.right_dock.set_brush_color(chosen[1])
+            self.toolbar.update_swatches(chosen[1], self.doc.bg_color)
+            self.var_status.set(f"🎨 Vordergrundfarbe: {chosen[1]}")
+
+    def _swap_fg_bg_colors(self) -> None:
+        old_fg = self.right_dock.var_brush_color.get() or "#14b8a6"
+        old_bg = self.doc.bg_color or "#161e2a"
+        self.right_dock.set_brush_color(old_bg)
+        self.doc.bg_color = old_fg
+        self.toolbar.update_swatches(old_bg, old_fg)
+        self.var_status.set(f"⇄ Farben getauscht (Vordergrund: {old_bg}, Hintergrund: {old_fg})")
 
     def _add_paint_layer(self) -> None:
         self._push_undo()

@@ -1015,3 +1015,27 @@ def test_v130_fill_gradient_invert_clip_merge_palette_dpi_ics(tmp_path) -> None:
     assert len(imported) == 2
     assert imported[0].name == "Oma Erna" and imported[0].recurring is True
     assert imported[1].event_title == "TÜV Termin" and imported[1].month == 9 and imported[1].day == 20
+
+
+def test_v131_gradient_release_handler_and_cover_ai_aspect_match(tmp_path) -> None:
+    import inspect
+    from PIL import Image
+
+    from kalenderdings.core.renderer.layer_engine import LayerDocument, compute_page_canvas_size
+    from kalenderdings.gui.studio.canvas_view import StudioCanvasView
+    from kalenderdings.gui.studio.studio_window import attach_page_background_layer
+
+    # 1. Sicherstellen, dass on_gradient_draw wirklich in _on_release aufgerufen wird (nicht tot in _on_drag!)
+    rel_src = inspect.getsource(StudioCanvasView._on_release)
+    assert "on_gradient_draw" in rel_src
+    drag_src = inspect.getsource(StudioCanvasView._on_drag)
+    assert "on_gradient_draw" not in drag_src
+
+    # 2. Deckblatt-KI-Bild mit compute_page_canvas_size(max_side=1280) passt 100% randlos ins Studio-Deckblatt (max_side=1600)!
+    ai_w, ai_h = compute_page_canvas_size(orientation="portrait", month=0, side="front", layout_style="grid", max_side=1280)
+    st_w, st_h = compute_page_canvas_size(orientation="portrait", month=0, side="front", layout_style="grid", max_side=1600)
+    ai_img = tmp_path / "cover_ai.jpg"
+    Image.new("RGB", (ai_w, ai_h), (30, 120, 80)).save(ai_img)
+    doc = LayerDocument(width=st_w, height=st_h, bg_transparent=True, bg_texture="transparent")
+    lay = attach_page_background_layer(doc, ai_img, lock=True)
+    assert lay.width_rel == 1.0 and lay.height_rel == 1.0

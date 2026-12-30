@@ -1247,7 +1247,13 @@ class KalenderDingsApp(tk.Tk):
         year = self.var_year.get()
         cfg = self._current_provider_cfg()
 
-        w, h = ASPECT_DIMENSIONS.get((tpl.paper_format, tpl.orientation), (1024, 1280))
+        w, h = compute_page_canvas_size(
+            orientation=tpl.orientation.value,
+            month=month,
+            side=self.var_side.get(),
+            layout_style=tpl.layout_style,
+            max_side=1280,
+        )
         prompt, neg = build_calendar_prompt(
             month_label=f"{MONTH_SHORT_DE[month]} {year}",
             style=tpl.ai_style,

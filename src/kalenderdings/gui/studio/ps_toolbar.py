@@ -65,6 +65,7 @@ class PSToolbar(tk.Frame):
         on_tool_action: Callable[[str], None],
         on_pick_fg_color: Callable[[], None],
         on_pick_bg_color: Callable[[], None],
+        on_swap_fg_bg: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(
             parent,
@@ -115,7 +116,7 @@ class PSToolbar(tk.Frame):
         self._add_group_btn(
             "group_fill",
             "🪣",
-            "Füll.▾",
+            "Verl.▾",
             "Füll- & Verlaufswerkzeug (G): Verlauf ziehen oder Vollton füllen",
             [
                 ("🌈  Verlauf Linear (G)", "gradient_linear"),
@@ -160,14 +161,22 @@ class PSToolbar(tk.Frame):
         )
         self.bg_swatch.place(x=18, y=18)
         self.bg_swatch.bind("<Button-1>", lambda _e: on_pick_bg_color())
-        _ToolTip(self.bg_swatch, "Hintergrundfarbe wählen")
+        _ToolTip(self.bg_swatch, "Hintergrund- / Verlaufs-Endfarbe wählen")
 
         self.fg_swatch = tk.Canvas(
             swatch_box, width=22, height=22, bg="#ffffff", highlightthickness=1, highlightbackground="#00d2b4", cursor="hand2"
         )
         self.fg_swatch.place(x=4, y=4)
         self.fg_swatch.bind("<Button-1>", lambda _e: on_pick_fg_color())
-        _ToolTip(self.fg_swatch, "Rahmen- / Textfarbe der aktiven Ebene wählen")
+        _ToolTip(self.fg_swatch, "Vordergrundfarbe (Pinsel, Fülleimer & Verlauf-Start)")
+        if on_swap_fg_bg:
+            sw_swap = tk.Label(
+                swatch_box, text="⇄", bg=PALETTE["bg_sidebar"], fg=PALETTE["fg_muted"],
+                font=("Segoe UI", 8, "bold"), cursor="hand2"
+            )
+            sw_swap.place(x=28, y=0)
+            sw_swap.bind("<Button-1>", lambda _e: on_swap_fg_bg())
+            _ToolTip(sw_swap, "Vorder- & Hintergrundfarbe tauschen")
 
         self.set_active_tool("select")
 

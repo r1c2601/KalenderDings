@@ -590,17 +590,6 @@ class StudioCanvasView(ttk.LabelFrame):
             self.canvas.create_oval(p0[0] - 4, p0[1] - 4, p0[0] + 4, p0[1] + 4, fill="#14b8a6", outline="#0b0f15", tags="grad_preview")
             return
 
-        if self._drag_mode == "gradient":
-            self._drag_mode = None
-            self.canvas.delete("grad_preview")
-            cx, cy = self._event_canvas_xy(event)
-            rx, ry = self._canvas_to_rel(cx, cy)
-            end_rel = (max(0.0, min(1.0, rx)), max(0.0, min(1.0, ry)))
-            mode = "radial" if self._active_tool == "gradient_radial" else "linear"
-            if self.on_gradient_draw:
-                self.on_gradient_draw(mode, self._grad_start_rel, end_rel)
-            return
-
         if self._drag_mode == "select_shape":
             rx = max(0.0, min(1.0, rel_x))
             ry = max(0.0, min(1.0, rel_y))
@@ -700,6 +689,17 @@ class StudioCanvasView(ttk.LabelFrame):
 
         if self._drag_mode == "pan":
             self._drag_mode = None
+            return
+
+        if self._drag_mode == "gradient":
+            self._drag_mode = None
+            self.canvas.delete("grad_preview")
+            cx, cy = self._event_canvas_xy(event)
+            rx, ry = self._canvas_to_rel(cx, cy)
+            end_rel = (max(0.0, min(1.0, rx)), max(0.0, min(1.0, ry)))
+            mode = "radial" if self._active_tool == "gradient_radial" else "linear"
+            if self.on_gradient_draw:
+                self.on_gradient_draw(mode, self._grad_start_rel, end_rel)
             return
 
         if self._drag_mode == "select_shape":

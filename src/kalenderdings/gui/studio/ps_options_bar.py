@@ -10,7 +10,7 @@ from kalenderdings.gui.theme import PALETTE
 
 
 class PSOptionsBar(tk.Frame):
-    """Horizontale Photoshop-Optionsleiste oben: Datei (.kdsd/Neu/Export), ⇄ Hoch/Quer, Werkzeug, Ø, Auswahl, Vorlagen, Undo/Redo."""
+    """Aufgeräumte, kompakte Photoshop-Optionsleiste oben (kein Zerquetschen von Undo/Redo/Settings)."""
 
     def __init__(
         self,
@@ -58,6 +58,7 @@ class PSOptionsBar(tk.Frame):
         self.var_brush_px = tk.IntVar(value=24)
         self.var_sel_feather = tk.IntVar(value=4)
 
+        # --- Datei-Menü ---
         file_mb = tk.Menubutton(
             self,
             text="📁 Datei ▾",
@@ -91,10 +92,40 @@ class PSOptionsBar(tk.Frame):
         file_mb.configure(menu=file_menu)
         file_mb.pack(side=tk.LEFT, padx=(0, 4))
 
+        # --- Kompaktes Vorlagen- & Layout-Menü (spart ~280px Platz!) ---
+        tpl_mb = tk.Menubutton(
+            self,
+            text="✦ Vorlagen ▾",
+            bg="#1f2937",
+            fg=PALETTE["amber_hover"],
+            activebackground=PALETTE["coral"],
+            activeforeground="#061316",
+            relief=tk.FLAT,
+            padx=7,
+            pady=3,
+            font=("Segoe UI", 8, "bold"),
+            cursor="hand2",
+        )
+        tpl_menu = tk.Menu(
+            tpl_mb,
+            tearoff=False,
+            bg=PALETTE["bg_card"],
+            fg=PALETTE["fg_primary"],
+            activebackground=PALETTE["teal"],
+            activeforeground="#061316",
+        )
+        for k, label in STUDIO_TEMPLATES.items():
+            tpl_menu.add_command(label=f"✦  {label}", command=lambda tk_k=k: self.on_apply_template(tk_k))
+        tpl_menu.add_separator()
+        for k, label in COLLAGE_LAYOUTS.items():
+            tpl_menu.add_command(label=f"⊞  Layout: {label}", command=lambda lk=k: self.on_apply_layout(lk))
+        tpl_mb.configure(menu=tpl_menu)
+        tpl_mb.pack(side=tk.LEFT, padx=(0, 4))
+
         if on_swap_orientation:
             ttk.Button(
                 self, text="⇄ H/Q", width=6, style="Mini.TButton", command=on_swap_orientation
-            ).pack(side=tk.LEFT, padx=(0, 5))
+            ).pack(side=tk.LEFT, padx=(0, 6))
 
         tk.Label(
             self,
@@ -104,7 +135,7 @@ class PSOptionsBar(tk.Frame):
             font=("Segoe UI", 8, "bold"),
             padx=6,
             pady=2,
-        ).pack(side=tk.LEFT, padx=(0, 5))
+        ).pack(side=tk.LEFT, padx=(0, 6))
 
         tk.Label(self, text="Ø:", bg=PALETTE["bg_card"], fg=PALETTE["fg_secondary"], font=("Segoe UI", 8)).pack(
             side=tk.LEFT, padx=(0, 2)
@@ -112,7 +143,7 @@ class PSOptionsBar(tk.Frame):
         sp_b = ttk.Spinbox(
             self, from_=4, to=220, increment=2, textvariable=self.var_brush_px, width=4, command=self._emit_brush_size
         )
-        sp_b.pack(side=tk.LEFT, padx=(0, 5))
+        sp_b.pack(side=tk.LEFT, padx=(0, 6))
         sp_b.bind("<Return>", lambda _e: self._emit_brush_size())
         sp_b.bind("<FocusOut>", lambda _e: self._emit_brush_size())
 
@@ -120,7 +151,7 @@ class PSOptionsBar(tk.Frame):
             side=tk.LEFT, padx=(0, 2)
         )
         ttk.Spinbox(self, from_=0, to=60, increment=2, textvariable=self.var_sel_feather, width=3).pack(
-            side=tk.LEFT, padx=(0, 3)
+            side=tk.LEFT, padx=(0, 4)
         )
         if on_selection_keep:
             ttk.Button(self, text="🎭 Nur Ausw.", style="Mini.TButton", command=on_selection_keep).pack(
@@ -136,28 +167,12 @@ class PSOptionsBar(tk.Frame):
             )
         if on_selection_clear:
             ttk.Button(self, text="✕", width=2, style="Mini.TButton", command=on_selection_clear).pack(
-                side=tk.LEFT, padx=(0, 5)
+                side=tk.LEFT, padx=(0, 6)
             )
-
-        tpl_labels = [f"{k} | {v}" for k, v in STUDIO_TEMPLATES.items()]
-        self.var_tpl_display = tk.StringVar(value=tpl_labels[0])
-        ttk.Combobox(
-            self, textvariable=self.var_tpl_display, values=tpl_labels, state="readonly", width=13
-        ).pack(side=tk.LEFT, padx=(0, 2))
-        ttk.Button(self, text="Start", style="Coral.TButton", command=self._emit_template).pack(
-            side=tk.LEFT, padx=(0, 4)
-        )
-
-        lay_labels = [f"{k} | {v}" for k, v in COLLAGE_LAYOUTS.items()]
-        self.var_layout_display = tk.StringVar(value=lay_labels[0])
-        ttk.Combobox(
-            self, textvariable=self.var_layout_display, values=lay_labels, state="readonly", width=10
-        ).pack(side=tk.LEFT, padx=(0, 2))
-        ttk.Button(self, text="OK", width=3, command=self._emit_layout).pack(side=tk.LEFT, padx=(0, 4))
 
         ttk.Checkbutton(
             self, text="Raster", variable=self.var_grid, command=lambda: self.on_grid_toggle(self.var_grid.get())
-        ).pack(side=tk.LEFT, padx=(0, 3))
+        ).pack(side=tk.LEFT, padx=(0, 4))
         if on_print_guides_toggle:
             ttk.Checkbutton(
                 self,
@@ -167,9 +182,9 @@ class PSOptionsBar(tk.Frame):
             ).pack(side=tk.LEFT, padx=(0, 4))
         ttk.Checkbutton(
             self,
-            text="→Tr.",
+            text="Verl. → Transp.",
             variable=self.var_grad_to_trans,
-        ).pack(side=tk.LEFT, padx=(0, 4))
+        ).pack(side=tk.LEFT, padx=(0, 6))
 
         ttk.Button(self, text="⚙", style="Gear.TButton", width=3, command=on_open_settings).pack(
             side=tk.RIGHT, padx=(3, 0)
@@ -196,13 +211,3 @@ class PSOptionsBar(tk.Frame):
                 self.on_brush_size_change(max(4, min(220, int(self.var_brush_px.get()))))
             except (tk.TclError, ValueError):
                 pass
-
-    def current_layout_key(self) -> str:
-        return self.var_layout_display.get().split("|", 1)[0].strip()
-
-    def _emit_template(self) -> None:
-        key = self.var_tpl_display.get().split("|", 1)[0].strip()
-        self.on_apply_template(key)
-
-    def _emit_layout(self) -> None:
-        self.on_apply_layout(self.current_layout_key())

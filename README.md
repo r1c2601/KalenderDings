@@ -1,6 +1,12 @@
-# KalenderDings v1.3.0
+# KalenderDings v1.3.1
 
 Desktop-Kalendergenerator für **A4 bis A0** im ultrachicken Darkmode – mit eigenem **Flieger-Tauben-Logo (`kalenderdings.ico` + `kalenderpiep.png`)**, 3-Sekunden-Splashscreen, voll maximier- & ablegbarem **Photoshop-Studio**, Transparenz-/Frame-Effekten, Studio-Vorlagen und 14-Seiten-PDF.
+
+## Hotfix v1.3.1 (Verlaufswerkzeug-Fix, Synchrone Farbfelder, Exakte KI-Feldgröße & Aufgeräumte Optionsleiste)
+- **Verlaufswerkzeug repariert (`canvas_view.py`):** Ein Patch-Fehler hatte den Loslassen-Block in `_on_drag` statt `_on_release` gesetzt – ab sofort wird jeder aufgezogene lineare und radiale Verlauf beim Loslassen der Maustaste sofort sauber gerendert.
+- **Farbfelder unten links 100 % synchron (`ps_toolbar.py`, `studio_window.py`):** Das Vordergrund-Farbfeld unten links steuert jetzt direkt die zentrale Vordergrundfarbe für **Pinsel, Fülleimer und Verlauf-Start**, das Hintergrund-Feld die **Verlaufs-Endfarbe** – inklusive kleinem **`⇄`**-Tauschknopf wie in Photoshop.
+- **Exakte KI-Hintergrundbreite pro Seite (`main_window.py`):** Der KI-Generator im Hauptfenster erzeugt Motive jetzt exakt im Seitenverhältnis des jeweiligen Bildfelds (`compute_page_canvas_size`, also z. B. passend quer für das Deckblatt und Monats-Grids, hochkant für Rückseiten), sodass im Studio keine leeren Seitenränder mehr entstehen.
+- **Aufgeräumte Optionsleiste & sichere Fenster-Mindestgröße (`ps_options_bar.py`, `studio_window.py`):** Vorlagen & Collage-Layouts sitzen jetzt platzsparend im kompakten **`✦ Vorlagen ▾`**-Menü, **`Verl. → Transp.`** ist klar ausgeschrieben, **`Verl.▾`** links deutlicher beschriftet und das Fenster verhindert zu schmales Zusammenschieben (`minsize 1120×680`).
 
 ## Neu in v1.3.0 (Füll-/Verlaufswerkzeug, Auswahl umkehren, Schnittmaske, Auto-Palette, Druck-Ampel & .ics)
 - **Füll- & Verlaufswerkzeug (`G`, `fill_engine.py`):** Neue Werkzeug-Gruppe **`🪣 Füll.▾`** links – Linear- und Radial-Verlauf direkt per Mauslinie auf der Arbeitsfläche aufziehen (inkl. `→Tr.` für Farbe→Transparent) sowie Vollton-Fülleimer. Respektiert aktive Auswahlen exakt.
