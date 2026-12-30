@@ -4,64 +4,59 @@ on:
   workflow_dispatch:
     inputs:
       console_mode:
-        description: "Konsolenfenster anzeigen (nur für Fehlersuche)"
+        description: "Mit Konsolenfenster starten (nur für Fehlerdiagnose)"
         required: false
         default: false
         type: boolean
       include_local_rembg:
-        description: "Lokale Offline-KI zum Freistellen (rembg) einbauen (EXE wird ~250 MB größer)"
+        description: "Lokale KI-Freistellung (rembg) mit einbauen (macht EXE deutlich größer)"
         required: false
         default: false
         type: boolean
 
 jobs:
-  build-windows-exe:
+  build-windows:
     runs-on: windows-latest
-
     steps:
       - name: Repository auschecken
         uses: actions/checkout@v4
 
-      - name: Python einrichten
+      - name: Python 3.12 einrichten
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
 
       - name: Abhängigkeiten installieren
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[pdf,dev]"
-          pip install pyinstaller
-
-      - name: Optional lokales rembg installieren
-        if: ${{ inputs.include_local_rembg == true }}
-        run: |
-          pip install rembg onnxruntime
+          python -m pip install -e ".[dev]" pyinstaller
+          if ("${{ inputs.include_local_rembg }}" -eq "true") {
+            python -m pip install rembg onnxruntime
+          }
 
       - name: Tests ausführen
-        run: pytest
+        run: pytest -v
 
       - name: KalenderDings.exe bauen
         shell: pwsh
         run: |
           $modeFlag = if ("${{ inputs.console_mode }}" -eq "true") { "--console" } else { "--windowed" }
-          python -m PyInstaller `
-            --onefile `
-            $modeFlag `
+          pyinstaller `
             --clean `
             --noconfirm `
-            --name KalenderDings `
+            --onefile `
+            $modeFlag `
+            --name "KalenderDings" `
             --icon "kalenderdings.ico" `
-            --paths src `
-            --hidden-import "PIL._tkinter_finder" `
+            --paths "src" `
             --add-data "src/kalenderdings/config;kalenderdings/config" `
             --add-data "src/kalenderdings/data;kalenderdings/data" `
             --add-data "src/kalenderdings/assets;kalenderdings/assets" `
+            --hidden-import "PIL._tkinter_finder" `
             src/kalenderdings/main.py
 
-      - name: EXE als Artifact hochladen
+      - name: Artefakt hochladen
         uses: actions/upload-artifact@v4
         with:
           name: KalenderDings-Windows-EXE
           path: dist/KalenderDings.exe
-          if-no-files-found: error
