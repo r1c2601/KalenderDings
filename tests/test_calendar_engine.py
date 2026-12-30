@@ -887,3 +887,26 @@ def test_v120_alpha_shadow_gradient_angle_filter_lab_and_video_helper(tmp_path) 
 
     # 4. Video-Helper läuft ohne Absturz (egal ob ffmpeg auf dem Test-System installiert ist)
     _ = find_ffmpeg_binary()
+
+
+def test_v121_unclipped_banner_background_and_toolbar_a_symbol(tmp_path) -> None:
+    from PIL import Image
+
+    from kalenderdings.core.renderer.layer_engine import LayerDocument
+    from kalenderdings.gui.studio.studio_window import attach_page_background_layer
+
+    # Breites Banner (1200x400 = 3:1) auf fast quadratischem Hochkant-Deckblatt (1600x1437)
+    banner = tmp_path / "wide_banner.png"
+    Image.new("RGB", (1200, 400), (40, 50, 60)).save(banner)
+    doc = LayerDocument(width=1600, height=1437, bg_transparent=True, bg_texture="transparent")
+    lay = attach_page_background_layer(doc, banner, lock=True)
+    # Muss volle Breite behalten und height_rel=None (unbeschnitten!), statt 1.0x1.0 zu erzwingen
+    assert lay.width_rel == 1.0
+    assert lay.height_rel is None
+
+    # Passendes Hochkant-Bild (1000x1414) auf Hochkant-Rückseite (1131x1600) -> füllt 100%x100%
+    portrait_bg = tmp_path / "portrait_bg.png"
+    Image.new("RGB", (1000, 1414), (20, 90, 110)).save(portrait_bg)
+    doc_back = LayerDocument(width=1131, height=1600, bg_transparent=True, bg_texture="transparent")
+    lay_back = attach_page_background_layer(doc_back, portrait_bg, lock=True)
+    assert lay_back.width_rel == 1.0 and lay_back.height_rel == 1.0

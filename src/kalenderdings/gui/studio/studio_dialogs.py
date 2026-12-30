@@ -46,7 +46,7 @@ SHORTCUT_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
             ("Pfeiltasten", "1 px fein verschieben (Shift + Pfeil = 10 px)"),
             ("Strg + J", "Aktive Ebene duplizieren"),
             ("Strg + D", "Aktive Auswahl (Ameisenlinie) aufheben"),
-            ("Entf / Backspace", "Ausgewählten Bereich auf Maske ausblenden"),
+            ("Entf / Backspace", "Aktive Auswahl ausblenden oder markierte Ebene löschen"),
             ("Rechtsklick", "Kontextmenü direkt auf der Arbeitsfläche"),
         ],
     ),

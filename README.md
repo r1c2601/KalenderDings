@@ -1,6 +1,11 @@
-# KalenderDings v1.2.0
+# KalenderDings v1.2.1
 
 Desktop-Kalendergenerator für **A4 bis A0** im ultrachicken Darkmode – mit eigenem **Flieger-Tauben-Logo (`kalenderdings.ico` + `kalenderpiep.png`)**, 3-Sekunden-Splashscreen, voll maximier- & ablegbarem **Photoshop-Studio**, Transparenz-/Frame-Effekten, Studio-Vorlagen und 14-Seiten-PDF.
+
+## Hotfix v1.2.1 (Unbeschnittener Seiten-Hintergrund, `Entf` löscht Ebenen & PS-Ebenenleiste)
+- **Kein Abschneiden mehr auf der Vorderseite (`studio_window.py`):** Bestehende Seitenbilder (z. B. breite Banner auf dem Hochkant-Deckblatt) werden im Studio unbeschnitten im Original-Seitenverhältnis eingepasst statt formatfüllend abgeschnitten.
+- **`Entf` / `Backspace` wie gewohnt:** Löscht jetzt direkt die markierte Ebene (oder blendet bei aktiver Auswahl wie bisher den ausgewählten Bereich auf der Maske aus).
+- **Schmalere PS-Ebenenleiste & `A`-Symbol links:** Extra Text-Button unter der Ebenenliste entfernt und durch **`＋`** (neue transparente Ebene über die komplette Arbeitsfläche, wie in Photoshop) ersetzt; alle Buttons noch schmaler in einer bündigen Reihe mit Mouseover-Tooltips. In der linken Werkzeugleiste steht jetzt das **`A`**-Symbol für Schreiben/Text.
 
 ## Neu in v1.2.0 (Filter-Labor, Alpha-Schlagschatten, Video-Frame & Direkt-Ebenen-Panel)
 - **Direktes Ebenen-Panel (wie in Photoshop):** Klick direkt vorn auf das **Auge (`👁`/`○`)** schaltet jede Ebene sofort ein/aus; **Drag & Drop** verschiebt Ebenen per Maus direkt in der Liste. Darunter sitzt jetzt eine einzige, ultrakompakte Button-Reihe (`+🖼`, `+⬜`, `+T`, `⧉`, `🔒`, `🎭`, `🗑`) mit Mouseover-Tooltips.

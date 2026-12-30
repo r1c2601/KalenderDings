@@ -44,13 +44,42 @@ from kalenderdings.gui.theme import PALETTE, apply_ultrachic_theme
 
 
 def attach_page_background_layer(doc: LayerDocument, image_path: Path, lock: bool = True) -> Layer:
-    """Legt ein bestehendes Seitenbild als unterste, bearbeitbare Ebene 'Seiten-Hintergrund' an (oder aktualisiert sie)."""
+    """Legt ein bestehendes Seitenbild unbeschnitten im Original-Seitenverhältnis als unterste Ebene 'Seiten-Hintergrund' an."""
+    from PIL import Image as _PILImage
+
     doc.bg_image_path = None
-    doc.bg_transparent = False
+    # Unbeschnitten einpassen: bei Bannern auf Hochkant-Deckblatt bleibt der transparente/dunkle Rest sichtbar statt abzuschneiden
+    width_rel = 1.0
+    height_rel: float | None = None
+    try:
+        with _PILImage.open(image_path) as im:
+            iw, ih = im.size
+        if iw > 0 and ih > 0 and doc.width > 0 and doc.height > 0:
+            img_ratio = iw / float(ih)
+            doc_ratio = doc.width / float(doc.height)
+            if abs(img_ratio - doc_ratio) / max(doc_ratio, 0.01) <= 0.06:
+                # Passt exakt zur Seite (z. B. DIN-Hochkant-Rückseite) -> vollflächig
+                width_rel = 1.0
+                height_rel = 1.0
+                doc.bg_transparent = False
+            elif img_ratio > doc_ratio:
+                # Bild ist breiter als Arbeitsfläche (z. B. Banner auf Deckblatt) -> volle Breite, nichts abschneiden!
+                width_rel = 1.0
+                height_rel = None
+            else:
+                # Bild ist höher als Arbeitsfläche -> volle Höhe, nichts abschneiden!
+                width_rel = max(0.1, min(1.0, (doc.height * img_ratio) / float(doc.width)))
+                height_rel = None
+    except Exception:
+        width_rel = 1.0
+        height_rel = None
+
     existing = next((l for l in doc.layers if l.name == "Seiten-Hintergrund"), None)
     if existing is not None:
         existing.image_path = image_path
         existing.processed_path = None
+        existing.width_rel = width_rel
+        existing.height_rel = height_rel
         return existing
     bg_lay = Layer(
         name="Seiten-Hintergrund",
@@ -58,8 +87,8 @@ def attach_page_background_layer(doc: LayerDocument, image_path: Path, lock: boo
         image_path=image_path,
         x_rel=0.5,
         y_rel=0.5,
-        width_rel=1.0,
-        height_rel=1.0,
+        width_rel=width_rel,
+        height_rel=height_rel,
         border_px=0,
         shadow=False,
         locked=lock,
@@ -607,6 +636,8 @@ class CollageDialog(tk.Toplevel):
             return
         if self._active_selection is not None:
             self._apply_selection_mask("hide_inside")
+        elif self.selected_layer_idx is not None:
+            self._delete_layer()
 
     def _on_selection_changed(self, sel: SelectionShape | None) -> None:
         if sel is not None:
@@ -888,7 +919,7 @@ class CollageDialog(tk.Toplevel):
         count = sum(1 for l in self.doc.layers if l.kind == "paint") + 1
         self.doc.layers.append(
             Layer(
-                name=f"Mal-Ebene {count}",
+                name=f"Ebene {count}",
                 kind="paint",
                 paint_path=p_path,
                 x_rel=0.5,
@@ -900,8 +931,7 @@ class CollageDialog(tk.Toplevel):
             )
         )
         self.selected_layer_idx = len(self.doc.layers) - 1
-        self._on_toolbar_action("brush")
-        self.var_status.set("🖌 Neue Mal-Ebene angelegt.")
+        self.var_status.set(f"＋ Neue transparente Ebene 'Ebene {count}' (100 % Arbeitsfläche) angelegt.")
         self._sync_ui()
 
     def _add_layer_mask(self) -> None:

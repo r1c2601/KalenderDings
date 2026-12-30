@@ -124,7 +124,7 @@ class PSToolbar(tk.Frame):
                 ("◯  Kreis / Ellipse", "add_ellipse_shape"),
             ],
         )
-        self._add_btn("text", "T", "Text", "Text-Ebene hinzufügen (T)")
+        self._add_btn("text", "A", "Text", "Schreiben / Text-Ebene hinzufügen (T)")
         self._add_btn("crop", "✂", "Schnitt", "Foto zuschneiden (C)")
 
         self._add_sep()

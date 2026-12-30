@@ -462,18 +462,18 @@ class PSRightDock(ttk.Frame):
         bar = tk.Frame(lf_layers, bg=PALETTE["bg_card"])
         bar.pack(fill=tk.X)
         compact_btns: list[tuple[str, str, Callable[[], None], str]] = [
-            ("+🖼", "Foto(s) als Ebene einfügen (O)", on_add_photos, "Mini.TButton"),
-            ("+⬜", "Form / Leere Ebene hinzufügen (N)", on_add_empty, "Mini.TButton"),
-            ("+T", "Text-Ebene hinzufügen (T)", on_add_text, "Mini.TButton"),
-            ("⧉", "Aktive Ebene duplizieren (Strg+J)", on_duplicate_layer, "Mini.TButton"),
-            ("🔒", "Aktive Ebene sperren / entsperren", on_toggle_lock, "Mini.TButton"),
-            ("🎭", "Ebenenmaske hinzufügen", on_add_mask, "Mini.TButton"),
-            ("🗑", "Aktive Ebene löschen", on_delete_layer, "Danger.TButton"),
+            ("＋", "Neue transparente Ebene über ganze Arbeitsfläche (wie PS)", on_add_paint_layer, "LayerMini.TButton"),
+            ("🖼", "Foto(s) als Ebene einfügen (O)", on_add_photos, "LayerMini.TButton"),
+            ("⬜", "Form / Rahmen-Ebene hinzufügen (N)", on_add_empty, "LayerMini.TButton"),
+            ("⧉", "Aktive Ebene duplizieren (Strg+J)", on_duplicate_layer, "LayerMini.TButton"),
+            ("🔒", "Aktive Ebene sperren / entsperren", on_toggle_lock, "LayerMini.TButton"),
+            ("🎭", "Ebenenmaske hinzufügen", on_add_mask, "LayerMini.TButton"),
+            ("🗑", "Aktive Ebene löschen (Entf)", on_delete_layer, "LayerDanger.TButton"),
         ]
         for col_i, (lbl, tip, cmd, st_name) in enumerate(compact_btns):
             bar.columnconfigure(col_i, weight=1, uniform="lyrbar")
-            b = ttk.Button(bar, text=lbl, style=st_name, width=3, command=cmd)
-            b.grid(row=0, column=col_i, sticky=tk.EW, padx=0)
+            b = ttk.Button(bar, text=lbl, style=st_name, width=2, command=cmd)
+            b.grid(row=0, column=col_i, sticky=tk.EW, padx=0, ipadx=0)
             _DockTip(b, tip)
 
     # --- Direktklick auf Auge (links) + Drag & Drop in der Ebenen-Liste ---

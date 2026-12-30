@@ -265,4 +265,27 @@ def apply_ultrachic_theme(root: tk.Misc) -> ttk.Style:
     )
     style.map("Mini.TButton", background=[("active", "#2b394c")])
 
+
+    style.configure(
+        "LayerMini.TButton",
+        background="#1f2937",
+        foreground=PALETTE["fg_primary"],
+        bordercolor=PALETTE["border"],
+        focusthickness=0,
+        padding=(1, 3),
+        font=("Segoe UI", 8),
+    )
+    style.map("LayerMini.TButton", background=[("active", "#2b394c")])
+
+    style.configure(
+        "LayerDanger.TButton",
+        background=PALETTE["danger_bg"],
+        foreground="#fca5a5",
+        bordercolor=PALETTE["border"],
+        focusthickness=0,
+        padding=(1, 3),
+        font=("Segoe UI", 8),
+    )
+    style.map("LayerDanger.TButton", background=[("active", "#57242c")])
+
     return style
