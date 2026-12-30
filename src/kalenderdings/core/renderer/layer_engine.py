@@ -9,6 +9,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
+from kalenderdings.core.renderer.filter_lab import apply_levels_and_wb
 from kalenderdings.core.renderer.font_catalog import load_font_by_name
 from kalenderdings.core.renderer.textures import generate_checkerboard, generate_texture
 
@@ -75,6 +76,9 @@ class Layer:
     shadow: bool = True
     shadow_opacity: float = 0.45
     shadow_blur: int = 8
+    shadow_dx: int = 8
+    shadow_dy: int = 8
+    shadow_color: str = "#000000"
     polaroid_style: bool = False
     polaroid_caption: str = ""
     flip_h: bool = False
@@ -91,6 +95,14 @@ class Layer:
     gradient_color1: str = "#14b8a6"
     gradient_color2: str = "#f97316"
     gradient_opacity: float = 0.45
+    gradient_angle: float = 0.0
+    levels_black: int = 0
+    levels_gamma: float = 1.0
+    levels_white: int = 255
+    wb_temp: int = 0
+    wb_tint: int = 0
+    blur_px: float = 0.0
+    sharpen_amount: int = 0
     text: str = ""
     text_color: str = "#ffffff"
     font_size: int = 44
@@ -215,43 +227,98 @@ def _apply_skew(card: Image.Image, skew_x_deg: float, skew_y_deg: float) -> Imag
     )
 
 
+def _build_angled_gradient(
+    w: int, h: int, c1: tuple[int, int, int], c2: tuple[int, int, int], alpha_val: int, angle_deg: float
+) -> Image.Image:
+    """Erzeugt einen schnellen, glatten linearen Verlauf in beliebigem Winkel (0° = oben→unten, 90° = links→rechts)."""
+    ang = float(angle_deg) % 360.0
+    if abs(ang) < 0.5:
+        strip = Image.new("RGBA", (1, max(2, h)), (0, 0, 0, 0))
+        px = strip.load()
+        for y in range(strip.height):
+            t = y / max(1, strip.height - 1)
+            px[0, y] = (
+                int(round(c1[0] * (1.0 - t) + c2[0] * t)),
+                int(round(c1[1] * (1.0 - t) + c2[1] * t)),
+                int(round(c1[2] * (1.0 - t) + c2[2] * t)),
+                alpha_val,
+            )
+        return strip.resize((w, h), Image.Resampling.BILINEAR)
+
+    # Für beliebige Winkel: kompaktes Quadrat drehen & zentriert zuschneiden (sehr schnell!)
+    side = max(128, min(320, int(math.hypot(w, h) * 0.5)))
+    diag = int(math.ceil(side * 1.5))
+    strip = Image.new("RGBA", (1, diag), (0, 0, 0, 0))
+    px = strip.load()
+    for y in range(diag):
+        t = y / max(1, diag - 1)
+        px[0, y] = (
+            int(round(c1[0] * (1.0 - t) + c2[0] * t)),
+            int(round(c1[1] * (1.0 - t) + c2[1] * t)),
+            int(round(c1[2] * (1.0 - t) + c2[2] * t)),
+            alpha_val,
+        )
+    sq = strip.resize((diag, diag), Image.Resampling.BILINEAR)
+    rot = sq.rotate(-ang, resample=Image.Resampling.BILINEAR, expand=False)
+    cx, cy = diag // 2, diag // 2
+    half = side // 2
+    cropped = rot.crop((cx - half, cy - half, cx + half, cy + half))
+    return cropped.resize((w, h), Image.Resampling.BILINEAR)
+
+
 def _apply_layer_styles(card: Image.Image, layer: Layer, scale: float) -> Image.Image:
-    """Wendet Photoshop-Ebenenstile an: Verlaufsüberlagerung, Kontur (Stroke) & Äußerer Schein (Outer Glow)."""
+    """Wendet Photoshop-Ebenenstile an: Verlaufsüberlagerung (mit Winkel), Kontur, Äußerer Schein & echter Alpha-Schlagschatten."""
     has_grad = bool(layer.gradient_overlay) and layer.gradient_opacity > 0.01
     stroke_r = max(0, int(round(layer.stroke_px * scale)))
     glow_r = max(0, int(round(layer.glow_px * scale)))
-    if not has_grad and stroke_r <= 0 and glow_r <= 0:
+    has_shadow = bool(layer.shadow) and layer.kind != "text"
+    if not has_grad and stroke_r <= 0 and glow_r <= 0 and not has_shadow:
         return card
 
     cur = card.convert("RGBA")
 
+    # 1. Verlaufsüberlagerung (mit frei wählbarem Winkel)
     if has_grad:
         w, h = cur.size
         c1 = _hex_to_rgb(layer.gradient_color1)
         c2 = _hex_to_rgb(layer.gradient_color2)
-        grad = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-        gdraw = ImageDraw.Draw(grad)
         alpha_val = max(5, min(255, int(round(layer.gradient_opacity * 255))))
-        for y in range(h):
-            t = y / max(1, h - 1)
-            r = int(round(c1[0] * (1.0 - t) + c2[0] * t))
-            g = int(round(c1[1] * (1.0 - t) + c2[1] * t))
-            b = int(round(c1[2] * (1.0 - t) + c2[2] * t))
-            gdraw.line([(0, y), (w - 1, y)], fill=(r, g, b, alpha_val))
+        grad = _build_angled_gradient(w, h, c1, c2, alpha_val, layer.gradient_angle)
         g_a = ImageChops.multiply(grad.getchannel("A"), cur.getchannel("A"))
         grad.putalpha(g_a)
         cur = Image.alpha_composite(cur, grad)
 
-    if stroke_r <= 0 and glow_r <= 0:
+    if stroke_r <= 0 and glow_r <= 0 and not has_shadow:
         return cur
 
-    pad = max(stroke_r + 2, int(glow_r * 2.2) + 4)
+    # 2. Erweiterte Arbeitsfläche für Schatten, Schein & Kontur (symmetrisches Padding erhält exakt das Zentrum!)
+    sh_dx = int(round(layer.shadow_dx * scale)) if has_shadow else 0
+    sh_dy = int(round(layer.shadow_dy * scale)) if has_shadow else 0
+    sh_blur = max(1, int(round(layer.shadow_blur * scale))) if has_shadow else 0
+    pad_sh = (max(abs(sh_dx), abs(sh_dy)) + sh_blur * 2 + 4) if has_shadow else 0
+    pad_sg = max(stroke_r + 2, int(glow_r * 2.2) + 4) if (stroke_r > 0 or glow_r > 0) else 0
+    pad = max(pad_sh, pad_sg)
+
     nw, nh = cur.width + 2 * pad, cur.height + 2 * pad
     base_alpha = Image.new("L", (nw, nh), 0)
     base_alpha.paste(cur.getchannel("A"), (pad, pad))
 
     out = Image.new("RGBA", (nw, nh), (0, 0, 0, 0))
 
+    # 2a. Echter Alpha-Schlagschatten (folgt exakt transparenten PNGs, Masken & Formen!)
+    if has_shadow:
+        sh_rgb = _hex_to_rgb(layer.shadow_color)
+        sh_alpha = Image.new("L", (nw, nh), 0)
+        sh_alpha.paste(cur.getchannel("A"), (pad + sh_dx, pad + sh_dy))
+        if sh_blur >= 1:
+            sh_alpha = sh_alpha.filter(ImageFilter.GaussianBlur(radius=float(sh_blur)))
+        sh_op = max(0.05, min(0.95, float(layer.shadow_opacity)))
+        sh_alpha = sh_alpha.point(lambda a: int(a * sh_op))
+        sh_layer = Image.new("RGBA", (nw, nh), (*sh_rgb, 255))
+        sh_layer.putalpha(sh_alpha)
+        out = Image.alpha_composite(out, sh_layer)
+
+    # 2b. Äußerer Schein (Outer Glow)
     if glow_r > 0:
         grgb = _hex_to_rgb(layer.glow_color)
         glow_a = base_alpha.filter(ImageFilter.MaxFilter(size=max(3, (glow_r // 2) * 2 + 1)))
@@ -260,6 +327,7 @@ def _apply_layer_styles(card: Image.Image, layer: Layer, scale: float) -> Image.
         glow_layer.putalpha(glow_a)
         out = Image.alpha_composite(out, glow_layer)
 
+    # 2c. Kontur (Stroke)
     if stroke_r > 0:
         srgb = _hex_to_rgb(layer.stroke_color)
         ksize = max(3, min(51, stroke_r * 2 + 1))
@@ -319,7 +387,16 @@ def _apply_color_adjustments(im: Image.Image, layer: Layer) -> Image.Image:
 
     out = rgb.convert("RGBA")
     out.putalpha(alpha)
-    return out
+    return apply_levels_and_wb(
+        out,
+        levels_black=layer.levels_black,
+        levels_gamma=layer.levels_gamma,
+        levels_white=layer.levels_white,
+        wb_temp=layer.wb_temp,
+        wb_tint=layer.wb_tint,
+        blur_px=layer.blur_px,
+        sharpen_amount=layer.sharpen_amount,
+    )
 
 
 def _apply_rounded_and_feather(im: Image.Image, radius_px: int, feather_px: int) -> Image.Image:
@@ -611,8 +688,10 @@ class LayerEngine:
             ty = pad - bbox[1]
             if layer.shadow:
                 sa = max(30, min(255, int(layer.shadow_opacity * 255)))
-                sh_off = max(2, int(3 * scale))
-                cdraw.text((tx + sh_off, ty + sh_off), layer.text, font=font, fill=(0, 0, 0, sa))
+                sh_rgb = _hex_to_rgb(layer.shadow_color)
+                sx_off = int(round(layer.shadow_dx * scale * 0.5))
+                sy_off = int(round(layer.shadow_dy * scale * 0.5))
+                cdraw.text((tx + sx_off, ty + sy_off), layer.text, font=font, fill=(*sh_rgb, sa))
             cdraw.text((tx, ty), layer.text, font=font, fill=layer.text_color)
             card = _apply_layer_mask(card, layer.mask_path)
             card = _apply_layer_styles(card, layer, scale)
@@ -728,22 +807,7 @@ class LayerEngine:
         card = _apply_layer_mask(card, layer.mask_path)
         card = _apply_layer_styles(card, layer, scale)
 
-        has_mask = layer.mask_path is not None and layer.mask_path.exists()
-        if layer.shadow and not is_cutout and not has_mask and feather_px == 0:
-            blur_r = max(2, int(layer.shadow_blur * scale))
-            spad = max(8, blur_r * 2 + int(8 * scale))
-            shadow = Image.new("RGBA", (card.width + 2 * spad, card.height + 2 * spad), (0, 0, 0, 0))
-            sdraw = ImageDraw.Draw(shadow)
-            off = max(2, int(6 * scale))
-            sa = max(20, min(220, int(layer.shadow_opacity * 255)))
-            sdraw.rounded_rectangle(
-                [spad + off, spad + off, spad + card.width + off, spad + card.height + off],
-                radius=rad_px,
-                fill=(0, 0, 0, sa),
-            )
-            shadow = shadow.filter(ImageFilter.GaussianBlur(radius=float(blur_r)))
-            shadow.paste(card, (spad, spad), card)
-            card = shadow
+
 
         if abs(layer.skew_x) > 0.1 or abs(layer.skew_y) > 0.1:
             card = _apply_skew(card, layer.skew_x, layer.skew_y)

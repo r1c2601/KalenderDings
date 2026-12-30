@@ -23,8 +23,45 @@ BRUSH_TARGETS: dict[str, str] = {
 }
 
 
+class _DockTip:
+    """Kompakter Mouseover-Tooltip für die kleine Ebenen-Buttonleiste."""
+
+    def __init__(self, widget: tk.Widget, text: str) -> None:
+        self.widget = widget
+        self.text = text
+        self._tip: tk.Toplevel | None = None
+        widget.bind("<Enter>", self._show, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+
+    def _show(self, _e=None) -> None:
+        if self._tip is not None:
+            return
+        x = self.widget.winfo_rootx()
+        y = self.widget.winfo_rooty() - 28
+        self._tip = tk.Toplevel(self.widget)
+        self._tip.overrideredirect(True)
+        self._tip.attributes("-topmost", True)
+        self._tip.geometry(f"+{x}+{y}")
+        tk.Label(
+            self._tip,
+            text=self.text,
+            bg="#1e293b",
+            fg="#f0f6fc",
+            relief=tk.SOLID,
+            borderwidth=1,
+            padx=6,
+            pady=3,
+            font=("Segoe UI", 8),
+        ).pack()
+
+    def _hide(self, _e=None) -> None:
+        if self._tip is not None:
+            self._tip.destroy()
+            self._tip = None
+
+
 class PSRightDock(ttk.Frame):
-    """Rechtes Photoshop-Dock: 5 kompakte Tabs (Ebene, Pinsel, Effekte, Farbe, BG/KI) + klassisches Ebenen-Panel."""
+    """Rechtes Photoshop-Dock: 5 kompakte Tabs (Ebene, Pinsel, Effekte, Farbe/Labor, BG/KI) + Direkt-Ebenen-Panel."""
 
     def __init__(
         self,
@@ -63,16 +100,22 @@ class PSRightDock(ttk.Frame):
         on_pick_glow_color: Callable[[], None] | None = None,
         on_pick_grad1_color: Callable[[], None] | None = None,
         on_pick_grad2_color: Callable[[], None] | None = None,
+        on_pick_shadow_color: Callable[[], None] | None = None,
+        on_toggle_vis_idx: Callable[[int], None] | None = None,
+        on_reorder_layer: Callable[[int, int], None] | None = None,
     ) -> None:
         super().__init__(parent, width=340)
         self.pack_propagate(False)
-
         self.on_select_layer = on_select_layer
         self.on_layer_props_changed = on_layer_props_changed
         self.on_texture_change = on_texture_change
         self.on_generate_ai_bg = on_generate_ai_bg
         self.on_brush_size_changed = on_brush_size_changed
+        self.on_toggle_vis_idx = on_toggle_vis_idx
+        self.on_reorder_layer = on_reorder_layer
         self._syncing = False
+        self._drag_list_idx: int | None = None
+        self._drag_started_moved: bool = False
 
         self.var_opacity = tk.IntVar(value=100)
         self.var_blend = tk.StringVar(value="normal")
@@ -100,22 +143,34 @@ class PSRightDock(ttk.Frame):
         self.var_fill_alpha = tk.IntVar(value=25)
         self.var_shadow = tk.BooleanVar(value=True)
         self.var_shadow_alpha = tk.IntVar(value=45)
+        self.var_shadow_dx = tk.IntVar(value=8)
+        self.var_shadow_dy = tk.IntVar(value=8)
+        self.var_shadow_blur = tk.IntVar(value=8)
         self.var_stroke_px = tk.IntVar(value=0)
         self.var_glow_px = tk.IntVar(value=0)
         self.var_grad_overlay = tk.BooleanVar(value=False)
         self.var_grad_alpha = tk.IntVar(value=45)
+        self.var_grad_angle = tk.IntVar(value=0)
 
         self.var_brightness = tk.IntVar(value=100)
         self.var_contrast = tk.IntVar(value=100)
         self.var_saturation = tk.IntVar(value=100)
         self.var_filter = tk.StringVar(value="none")
+        # Filter-Labor (v1.2.0)
+        self.var_lvl_black = tk.IntVar(value=0)
+        self.var_lvl_gamma = tk.DoubleVar(value=1.0)
+        self.var_lvl_white = tk.IntVar(value=255)
+        self.var_wb_temp = tk.IntVar(value=0)
+        self.var_wb_tint = tk.IntVar(value=0)
+        self.var_blur_px = tk.IntVar(value=0)
+        self.var_sharp_amt = tk.IntVar(value=0)
 
         nb = ttk.Notebook(self)
-        nb.pack(fill=tk.X, pady=(0, 8))
+        nb.pack(fill=tk.X, pady=(0, 6))
 
-        t_pos = ttk.Frame(nb, padding=8, style="Card.TFrame")
+        # --- TAB 1: Ebene ---
+        t_pos = ttk.Frame(nb, padding=7, style="Card.TFrame")
         nb.add(t_pos, text="Ebene")
-
         ttk.Label(t_pos, text="Pos X / Y (%):", style="Card.TLabel").grid(row=0, column=0, sticky=tk.W, pady=2)
         xy = ttk.Frame(t_pos, style="Card.TFrame")
         xy.grid(row=0, column=1, sticky=tk.EW, pady=2)
@@ -166,14 +221,14 @@ class PSRightDock(ttk.Frame):
         ttk.Label(t_pos, text="Polaroid / Text:", style="Card.TLabel").grid(row=6, column=0, sticky=tk.W, pady=(2, 2))
         self.ent_caption = ttk.Entry(t_pos, textvariable=self.var_caption)
         self.ent_caption.grid(row=6, column=1, sticky=tk.EW, pady=(2, 2))
-        self.ent_caption.bind("<KeyRelease>", lambda _e: self._emit_prop())
         self.ent_caption.bind("<Return>", lambda _e: self._emit_prop())
         self.ent_caption.bind("<FocusOut>", lambda _e: self._emit_prop())
+        self.ent_caption.bind("<KeyRelease>", lambda _e: self._emit_prop())
         t_pos.columnconfigure(1, weight=1)
 
-        t_br = ttk.Frame(nb, padding=8, style="Card.TFrame")
+        # --- TAB 2: Pinsel & Maske ---
+        t_br = ttk.Frame(nb, padding=7, style="Card.TFrame")
         nb.add(t_br, text="Pinsel")
-
         ttk.Label(t_br, text="Größe:", style="Card.TLabel").grid(row=0, column=0, sticky=tk.W, pady=2)
         bs_wrap = ttk.Frame(t_br, style="Card.TFrame")
         bs_wrap.grid(row=0, column=1, sticky=tk.EW, pady=2)
@@ -213,39 +268,57 @@ class PSRightDock(ttk.Frame):
         ttk.Button(mk_row, text="Maske ✕", style="Mini.TButton", command=on_remove_mask).pack(side=tk.RIGHT, expand=True, fill=tk.X, padx=(2, 0))
         t_br.columnconfigure(1, weight=1)
 
-        t_fx = ttk.Frame(nb, padding=8, style="Card.TFrame")
+        # --- TAB 3: Effekte (Alpha-Schlagschatten, Kontur, Schein, Verlaufs-Winkel) ---
+        t_fx = ttk.Frame(nb, padding=7, style="Card.TFrame")
         nb.add(t_fx, text="Effekte")
-
-        ttk.Label(t_fx, text="Rahmen-Stil:", style="Card.TLabel").grid(row=0, column=0, sticky=tk.W, pady=2)
+        ttk.Label(t_fx, text="Rahmen-Stil:", style="Card.TLabel").grid(row=0, column=0, sticky=tk.W, pady=1)
         cmb_fs = ttk.Combobox(t_fx, textvariable=self.var_frame_style, values=list(FRAME_STYLES.keys()), state="readonly", width=14)
-        cmb_fs.grid(row=0, column=1, sticky=tk.EW, pady=2)
+        cmb_fs.grid(row=0, column=1, sticky=tk.EW, pady=1)
         cmb_fs.bind("<<ComboboxSelected>>", lambda _e: self._emit_prop())
 
-        ttk.Label(t_fx, text="Rahmen / Ecken:", style="Card.TLabel").grid(row=1, column=0, sticky=tk.W, pady=2)
+        ttk.Label(t_fx, text="Rahmen / Ecken:", style="Card.TLabel").grid(row=1, column=0, sticky=tk.W, pady=1)
         re_fr = ttk.Frame(t_fx, style="Card.TFrame")
-        re_fr.grid(row=1, column=1, sticky=tk.EW, pady=2)
-        ttk.Spinbox(re_fr, from_=0, to=40, textvariable=self.var_border, width=5, command=self._emit_prop).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Spinbox(re_fr, from_=0, to=120, increment=4, textvariable=self.var_radius, width=5, command=self._emit_prop).pack(side=tk.LEFT)
+        re_fr.grid(row=1, column=1, sticky=tk.EW, pady=1)
+        ttk.Spinbox(re_fr, from_=0, to=40, textvariable=self.var_border, width=4, command=self._emit_prop).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Spinbox(re_fr, from_=0, to=120, increment=4, textvariable=self.var_radius, width=4, command=self._emit_prop).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(re_fr, text="R", width=2, style="Mini.TButton", command=on_pick_layer_color).pack(side=tk.LEFT, padx=1)
+        ttk.Button(re_fr, text="F", width=2, style="Mini.TButton", command=on_pick_fill_color).pack(side=tk.LEFT, padx=1)
+        ttk.Button(re_fr, text="🧪", width=2, style="Mini.TButton", command=on_pipette_layer_color).pack(side=tk.RIGHT)
 
-        ttk.Label(t_fx, text="Weiche Kante:", style="Card.TLabel").grid(row=2, column=0, sticky=tk.W, pady=2)
-        ttk.Scale(t_fx, from_=0, to=60, variable=self.var_feather, command=lambda _v: self._emit_prop()).grid(row=2, column=1, sticky=tk.EW, pady=2)
+        ttk.Label(t_fx, text="Weich / Füll%:", style="Card.TLabel").grid(row=2, column=0, sticky=tk.W, pady=1)
+        wf_fr = ttk.Frame(t_fx, style="Card.TFrame")
+        wf_fr.grid(row=2, column=1, sticky=tk.EW, pady=1)
+        ttk.Scale(wf_fr, from_=0, to=60, variable=self.var_feather, command=lambda _v: self._emit_prop()).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
+        ttk.Scale(wf_fr, from_=0, to=100, variable=self.var_fill_alpha, command=lambda _v: self._emit_prop()).pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        ttk.Label(t_fx, text="Füll-Transp.(%):", style="Card.TLabel").grid(row=3, column=0, sticky=tk.W, pady=2)
-        ttk.Scale(t_fx, from_=0, to=100, variable=self.var_fill_alpha, command=lambda _v: self._emit_prop()).grid(row=3, column=1, sticky=tk.EW, pady=2)
-
+        # Echter Alpha-Schlagschatten (Zeile 3 & 4)
         sh_fr = ttk.Frame(t_fx, style="Card.TFrame")
-        sh_fr.grid(row=4, column=0, columnspan=2, sticky=tk.EW, pady=2)
-        ttk.Checkbutton(sh_fr, text="Schatten", variable=self.var_shadow, command=self._emit_prop).pack(side=tk.LEFT, padx=(0, 6))
-        ttk.Scale(sh_fr, from_=10, to=90, variable=self.var_shadow_alpha, command=lambda _v: self._emit_prop()).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        sh_fr.grid(row=3, column=0, columnspan=2, sticky=tk.EW, pady=(3, 1))
+        ttk.Checkbutton(sh_fr, text="Schatten", variable=self.var_shadow, command=self._emit_prop).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Scale(sh_fr, from_=10, to=95, variable=self.var_shadow_alpha, command=lambda _v: self._emit_prop()).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
+        if on_pick_shadow_color:
+            b_shc = ttk.Button(sh_fr, text="🎨", width=3, style="Mini.TButton", command=on_pick_shadow_color)
+            b_shc.pack(side=tk.RIGHT)
+            _DockTip(b_shc, "Schlagschatten-Farbe wählen")
 
-        col_fr = ttk.Frame(t_fx, style="Card.TFrame")
-        col_fr.grid(row=5, column=0, columnspan=2, sticky=tk.EW, pady=(3, 2))
-        ttk.Button(col_fr, text="Rahmen", style="Mini.TButton", command=on_pick_layer_color).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
-        ttk.Button(col_fr, text="Füllung", style="Mini.TButton", command=on_pick_fill_color).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
-        ttk.Button(col_fr, text="🧪", width=3, style="Mini.TButton", command=on_pipette_layer_color).pack(side=tk.RIGHT)
+        sh_xy = ttk.Frame(t_fx, style="Card.TFrame")
+        sh_xy.grid(row=4, column=0, columnspan=2, sticky=tk.EW, pady=(0, 2))
+        ttk.Label(sh_xy, text="X:", style="Muted.TLabel").pack(side=tk.LEFT)
+        sp_shx = ttk.Spinbox(sh_xy, from_=-60, to=60, textvariable=self.var_shadow_dx, width=4, command=self._emit_prop)
+        sp_shx.pack(side=tk.LEFT, padx=(2, 4))
+        sp_shx.bind("<Return>", lambda _e: self._emit_prop())
+        ttk.Label(sh_xy, text="Y:", style="Muted.TLabel").pack(side=tk.LEFT)
+        sp_shy = ttk.Spinbox(sh_xy, from_=-60, to=60, textvariable=self.var_shadow_dy, width=4, command=self._emit_prop)
+        sp_shy.pack(side=tk.LEFT, padx=(2, 4))
+        sp_shy.bind("<Return>", lambda _e: self._emit_prop())
+        ttk.Label(sh_xy, text="Weich:", style="Muted.TLabel").pack(side=tk.LEFT)
+        sp_shb = ttk.Spinbox(sh_xy, from_=0, to=40, textvariable=self.var_shadow_blur, width=3, command=self._emit_prop)
+        sp_shb.pack(side=tk.LEFT, padx=(2, 0))
+        sp_shb.bind("<Return>", lambda _e: self._emit_prop())
 
+        # Kontur & Äußerer Schein
         st_fr = ttk.Frame(t_fx, style="Card.TFrame")
-        st_fr.grid(row=6, column=0, columnspan=2, sticky=tk.EW, pady=(3, 2))
+        st_fr.grid(row=5, column=0, columnspan=2, sticky=tk.EW, pady=(2, 2))
         ttk.Label(st_fr, text="Kontur:", style="Muted.TLabel").pack(side=tk.LEFT)
         sp_st = ttk.Spinbox(st_fr, from_=0, to=25, textvariable=self.var_stroke_px, width=3, command=self._emit_prop)
         sp_st.pack(side=tk.LEFT, padx=(2, 2))
@@ -259,43 +332,74 @@ class PSRightDock(ttk.Frame):
         if on_pick_glow_color:
             ttk.Button(st_fr, text="✨", width=3, style="Mini.TButton", command=on_pick_glow_color).pack(side=tk.LEFT)
 
+        # Verlauf inkl. Winkel (°)
         gr_fr = ttk.Frame(t_fx, style="Card.TFrame")
-        gr_fr.grid(row=7, column=0, columnspan=2, sticky=tk.EW, pady=(2, 0))
-        ttk.Checkbutton(gr_fr, text="Verlauf", variable=self.var_grad_overlay, command=self._emit_prop).pack(side=tk.LEFT, padx=(0, 4))
+        gr_fr.grid(row=6, column=0, columnspan=2, sticky=tk.EW, pady=(2, 0))
+        ttk.Checkbutton(gr_fr, text="Verl.", variable=self.var_grad_overlay, command=self._emit_prop).pack(side=tk.LEFT, padx=(0, 2))
         ttk.Scale(gr_fr, from_=10, to=100, variable=self.var_grad_alpha, command=lambda _v: self._emit_prop()).pack(
-            side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4)
+            side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 2)
         )
+        sp_ga = ttk.Spinbox(gr_fr, from_=0, to=360, increment=15, textvariable=self.var_grad_angle, width=4, command=self._emit_prop)
+        sp_ga.pack(side=tk.LEFT, padx=(0, 2))
+        sp_ga.bind("<Return>", lambda _e: self._emit_prop())
+        _DockTip(sp_ga, "Verlaufs-Winkel (0°=vertikal, 90°=horizontal, 45°=diagonal)")
         if on_pick_grad1_color:
-            ttk.Button(gr_fr, text="F1", width=3, style="Mini.TButton", command=on_pick_grad1_color).pack(side=tk.LEFT, padx=(0, 2))
+            ttk.Button(gr_fr, text="F1", width=2, style="Mini.TButton", command=on_pick_grad1_color).pack(side=tk.LEFT, padx=(0, 1))
         if on_pick_grad2_color:
-            ttk.Button(gr_fr, text="F2", width=3, style="Mini.TButton", command=on_pick_grad2_color).pack(side=tk.LEFT)
+            ttk.Button(gr_fr, text="F2", width=2, style="Mini.TButton", command=on_pick_grad2_color).pack(side=tk.LEFT)
         t_fx.columnconfigure(1, weight=1)
 
-        t_col = ttk.Frame(nb, padding=8, style="Card.TFrame")
+        # --- TAB 4: Farbe & Filter-Labor (v1.2.0) ---
+        t_col = ttk.Frame(nb, padding=7, style="Card.TFrame")
         nb.add(t_col, text="Farbe")
+        ttk.Label(t_col, text="Hell / Kontr.:", style="Card.TLabel").grid(row=0, column=0, sticky=tk.W, pady=1)
+        hc_fr = ttk.Frame(t_col, style="Card.TFrame")
+        hc_fr.grid(row=0, column=1, sticky=tk.EW, pady=1)
+        ttk.Scale(hc_fr, from_=40, to=170, variable=self.var_brightness, command=lambda _v: self._emit_prop()).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
+        ttk.Scale(hc_fr, from_=40, to=170, variable=self.var_contrast, command=lambda _v: self._emit_prop()).pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        ttk.Label(t_col, text="Helligkeit:", style="Card.TLabel").grid(row=0, column=0, sticky=tk.W, pady=2)
-        ttk.Scale(t_col, from_=40, to=170, variable=self.var_brightness, command=lambda _v: self._emit_prop()).grid(row=0, column=1, sticky=tk.EW, pady=2)
-
-        ttk.Label(t_col, text="Kontrast:", style="Card.TLabel").grid(row=1, column=0, sticky=tk.W, pady=2)
-        ttk.Scale(t_col, from_=40, to=170, variable=self.var_contrast, command=lambda _v: self._emit_prop()).grid(row=1, column=1, sticky=tk.EW, pady=2)
-
-        ttk.Label(t_col, text="Sättigung:", style="Card.TLabel").grid(row=2, column=0, sticky=tk.W, pady=2)
-        ttk.Scale(t_col, from_=0, to=180, variable=self.var_saturation, command=lambda _v: self._emit_prop()).grid(row=2, column=1, sticky=tk.EW, pady=2)
-
-        ttk.Label(t_col, text="Farbfilter:", style="Card.TLabel").grid(row=3, column=0, sticky=tk.W, pady=4)
-        cmb_flt = ttk.Combobox(t_col, textvariable=self.var_filter, values=list(COLOR_FILTERS.keys()), state="readonly", width=14)
-        cmb_flt.grid(row=3, column=1, sticky=tk.EW, pady=4)
+        ttk.Label(t_col, text="Sätt. / Filter:", style="Card.TLabel").grid(row=1, column=0, sticky=tk.W, pady=1)
+        sf_fr = ttk.Frame(t_col, style="Card.TFrame")
+        sf_fr.grid(row=1, column=1, sticky=tk.EW, pady=1)
+        ttk.Scale(sf_fr, from_=0, to=180, variable=self.var_saturation, command=lambda _v: self._emit_prop()).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
+        cmb_flt = ttk.Combobox(sf_fr, textvariable=self.var_filter, values=list(COLOR_FILTERS.keys()), state="readonly", width=8)
+        cmb_flt.pack(side=tk.RIGHT)
         cmb_flt.bind("<<ComboboxSelected>>", lambda _e: self._emit_prop())
 
-        ttk.Button(t_col, text="Farbwerte zurücksetzen", command=self._reset_color_sliders).grid(
-            row=4, column=0, columnspan=2, sticky=tk.EW, pady=(4, 0)
+        ttk.Label(t_col, text="Tonw. S/G/W:", style="Card.TLabel").grid(row=2, column=0, sticky=tk.W, pady=1)
+        lv_fr = ttk.Frame(t_col, style="Card.TFrame")
+        lv_fr.grid(row=2, column=1, sticky=tk.EW, pady=1)
+        sp_lb = ttk.Spinbox(lv_fr, from_=0, to=200, increment=5, textvariable=self.var_lvl_black, width=4, command=self._emit_prop)
+        sp_lb.pack(side=tk.LEFT, padx=(0, 3))
+        sp_lb.bind("<Return>", lambda _e: self._emit_prop())
+        sp_lg = ttk.Spinbox(lv_fr, from_=0.3, to=2.8, increment=0.1, format="%.1f", textvariable=self.var_lvl_gamma, width=4, command=self._emit_prop)
+        sp_lg.pack(side=tk.LEFT, padx=(0, 3))
+        sp_lg.bind("<Return>", lambda _e: self._emit_prop())
+        sp_lw = ttk.Spinbox(lv_fr, from_=60, to=255, increment=5, textvariable=self.var_lvl_white, width=4, command=self._emit_prop)
+        sp_lw.pack(side=tk.LEFT)
+        sp_lw.bind("<Return>", lambda _e: self._emit_prop())
+        _DockTip(lv_fr, "Tonwertkorrektur: Schwarzpunkt (0) / Gamma (1.0) / Weißpunkt (255)")
+
+        ttk.Label(t_col, text="WB Temp/Tön:", style="Card.TLabel").grid(row=3, column=0, sticky=tk.W, pady=1)
+        wb_fr = ttk.Frame(t_col, style="Card.TFrame")
+        wb_fr.grid(row=3, column=1, sticky=tk.EW, pady=1)
+        ttk.Scale(wb_fr, from_=-100, to=100, variable=self.var_wb_temp, command=lambda _v: self._emit_prop()).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
+        ttk.Scale(wb_fr, from_=-100, to=100, variable=self.var_wb_tint, command=lambda _v: self._emit_prop()).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        ttk.Label(t_col, text="Blur / Scharf:", style="Card.TLabel").grid(row=4, column=0, sticky=tk.W, pady=1)
+        bs_fr = ttk.Frame(t_col, style="Card.TFrame")
+        bs_fr.grid(row=4, column=1, sticky=tk.EW, pady=1)
+        ttk.Scale(bs_fr, from_=0, to=20, variable=self.var_blur_px, command=lambda _v: self._emit_prop()).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
+        ttk.Scale(bs_fr, from_=0, to=220, variable=self.var_sharp_amt, command=lambda _v: self._emit_prop()).pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        ttk.Button(t_col, text="Farb- & Filterwerte zurücksetzen", style="Mini.TButton", command=self._reset_color_sliders).grid(
+            row=5, column=0, columnspan=2, sticky=tk.EW, pady=(4, 0)
         )
         t_col.columnconfigure(1, weight=1)
 
-        t_bg = ttk.Frame(nb, padding=8, style="Card.TFrame")
+        # --- TAB 5: BG / KI ---
+        t_bg = ttk.Frame(nb, padding=7, style="Card.TFrame")
         nb.add(t_bg, text="BG / KI")
-
         tex_labels = [f"{k} | {v}" for k, v in TEXTURE_PRESETS.items()]
         init_tex_label = next((lbl for lbl in tex_labels if lbl.startswith(f"{initial_texture} |")), tex_labels[0])
         self.var_tex_display = tk.StringVar(value=init_tex_label)
@@ -312,29 +416,27 @@ class PSRightDock(ttk.Frame):
         self.var_provider_display = tk.StringVar(value="")
         self.var_bg_preset = tk.StringVar(value="Sanftes Aquarell")
         self.var_bg_prompt = tk.StringVar(value=BG_PROMPT_PRESETS["Sanftes Aquarell"])
-
         self.cmb_ai_prov = ttk.Combobox(t_bg, textvariable=self.var_provider_display, state="readonly")
         self.cmb_ai_prov.pack(fill=tk.X, pady=(0, 4))
         cmb_pr = ttk.Combobox(t_bg, textvariable=self.var_bg_preset, values=list(BG_PROMPT_PRESETS.keys()), state="readonly")
         cmb_pr.pack(fill=tk.X, pady=(0, 4))
         cmb_pr.bind("<<ComboboxSelected>>", self._on_preset_change)
         ttk.Entry(t_bg, textvariable=self.var_bg_prompt).pack(fill=tk.X, pady=(0, 5))
-
         ai_btns = ttk.Frame(t_bg, style="Card.TFrame")
         ai_btns.pack(fill=tk.X)
         self.btn_ai_bg = ttk.Button(ai_btns, text="✦ KI-BG", style="Accent.TButton", command=self._emit_ai_bg)
         self.btn_ai_bg.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
         ttk.Button(ai_btns, text="Reset", style="Mini.TButton", command=on_clear_ai_bg).pack(side=tk.RIGHT)
 
-        lf_layers = ttk.LabelFrame(self, text="Ebenen (Layers)", padding=8)
+        # --- EBENEN-PANEL (Direktklick aufs Auge + Drag & Drop + 1 kompakte Reihe!) ---
+        lf_layers = ttk.LabelFrame(self, text="Ebenen (👁 Klick = Ein/Aus • Ziehen = Reihenfolge)", padding=6)
         lf_layers.pack(fill=tk.BOTH, expand=True)
 
         top_ctrl = ttk.Frame(lf_layers, style="Card.TFrame")
-        top_ctrl.pack(fill=tk.X, pady=(0, 6))
+        top_ctrl.pack(fill=tk.X, pady=(0, 5))
         cmb_bl = ttk.Combobox(top_ctrl, textvariable=self.var_blend, values=list(BLEND_MODES.keys()), state="readonly", width=11)
         cmb_bl.pack(side=tk.LEFT, padx=(0, 6))
         cmb_bl.bind("<<ComboboxSelected>>", lambda _e: self._emit_prop())
-
         ttk.Label(top_ctrl, text="Deckkr.:", style="Muted.TLabel").pack(side=tk.LEFT)
         ttk.Scale(top_ctrl, from_=0, to=100, variable=self.var_opacity, command=lambda _v: self._emit_prop()).pack(
             side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 0)
@@ -349,27 +451,83 @@ class PSRightDock(ttk.Frame):
             relief=tk.FLAT,
             exportselection=False,
             font=("Segoe UI", 9),
+            activestyle="none",
         )
-        self.lst_layers.pack(fill=tk.BOTH, expand=True, pady=(0, 6))
-        self.lst_layers.bind("<<ListboxSelect>>", self._handle_list_select)
+        self.lst_layers.pack(fill=tk.BOTH, expand=True, pady=(0, 5))
+        self.lst_layers.bind("<ButtonPress-1>", self._on_list_press)
+        self.lst_layers.bind("<B1-Motion>", self._on_list_drag)
+        self.lst_layers.bind("<ButtonRelease-1>", self._on_list_release)
 
-        m1 = ttk.Frame(lf_layers, style="Card.TFrame")
-        m1.pack(fill=tk.X, pady=(0, 3))
-        for col_i in range(4):
-            m1.columnconfigure(col_i, weight=1, uniform="m1btns")
-        ttk.Button(m1, text="+Foto", style="Mini.TButton", command=on_add_photos).grid(row=0, column=0, sticky=tk.EW, padx=(0, 2))
-        ttk.Button(m1, text="+Leere", style="Mini.TButton", command=on_add_empty).grid(row=0, column=1, sticky=tk.EW, padx=2)
-        ttk.Button(m1, text="+Text", style="Mini.TButton", command=on_add_text).grid(row=0, column=2, sticky=tk.EW, padx=2)
-        ttk.Button(m1, text="⧉Dupl.", style="Mini.TButton", command=on_duplicate_layer).grid(row=0, column=3, sticky=tk.EW, padx=(2, 0))
+        # Eine einzige, eng gepackte Button-Reihe (ohne Lücken) mit Mouseover-Tooltips!
+        bar = tk.Frame(lf_layers, bg=PALETTE["bg_card"])
+        bar.pack(fill=tk.X)
+        compact_btns: list[tuple[str, str, Callable[[], None], str]] = [
+            ("+🖼", "Foto(s) als Ebene einfügen (O)", on_add_photos, "Mini.TButton"),
+            ("+⬜", "Form / Leere Ebene hinzufügen (N)", on_add_empty, "Mini.TButton"),
+            ("+T", "Text-Ebene hinzufügen (T)", on_add_text, "Mini.TButton"),
+            ("⧉", "Aktive Ebene duplizieren (Strg+J)", on_duplicate_layer, "Mini.TButton"),
+            ("🔒", "Aktive Ebene sperren / entsperren", on_toggle_lock, "Mini.TButton"),
+            ("🎭", "Ebenenmaske hinzufügen", on_add_mask, "Mini.TButton"),
+            ("🗑", "Aktive Ebene löschen", on_delete_layer, "Danger.TButton"),
+        ]
+        for col_i, (lbl, tip, cmd, st_name) in enumerate(compact_btns):
+            bar.columnconfigure(col_i, weight=1, uniform="lyrbar")
+            b = ttk.Button(bar, text=lbl, style=st_name, width=3, command=cmd)
+            b.grid(row=0, column=col_i, sticky=tk.EW, padx=0)
+            _DockTip(b, tip)
 
-        m2 = ttk.Frame(lf_layers, style="Card.TFrame")
-        m2.pack(fill=tk.X)
-        ttk.Button(m2, text="👁", width=3, style="Mini.TButton", command=on_toggle_vis).pack(side=tk.LEFT, padx=(0, 2))
-        ttk.Button(m2, text="🔒", width=3, style="Mini.TButton", command=on_toggle_lock).pack(side=tk.LEFT, padx=2)
-        ttk.Button(m2, text="▲", width=3, style="Mini.TButton", command=lambda: on_move_layer(1)).pack(side=tk.LEFT, padx=2)
-        ttk.Button(m2, text="▼", width=3, style="Mini.TButton", command=lambda: on_move_layer(-1)).pack(side=tk.LEFT, padx=2)
-        ttk.Button(m2, text="🎭", width=3, style="Mini.TButton", command=on_add_mask).pack(side=tk.LEFT, padx=2)
-        ttk.Button(m2, text="🗑", width=3, style="Danger.TButton", command=on_delete_layer).pack(side=tk.RIGHT)
+    # --- Direktklick auf Auge (links) + Drag & Drop in der Ebenen-Liste ---
+    def _on_list_press(self, event: tk.Event) -> str | None:
+        total = self.lst_layers.size()
+        if total == 0:
+            return None
+        row = self.lst_layers.nearest(event.y)
+        if row < 0 or row >= total:
+            return None
+        # Prüfen, ob überhaupt auf eine Zeile (nicht darunter ins Leere) geklickt wurde
+        bbox = self.lst_layers.bbox(row)
+        if bbox is None or event.y > bbox[1] + bbox[3]:
+            return None
+        real_idx = total - 1 - row
+
+        # Klick ganz links auf das Auge-Symbol (x <= 28 px) -> direkt Sichtbarkeit umschalten!
+        if event.x <= 28 and self.on_toggle_vis_idx is not None:
+            self._drag_list_idx = None
+            self.on_toggle_vis_idx(real_idx)
+            return "break"
+
+        self._drag_list_idx = row
+        self._drag_started_moved = False
+        self.on_select_layer(real_idx)
+        return None
+
+    def _on_list_drag(self, event: tk.Event) -> None:
+        if self._drag_list_idx is None:
+            return
+        total = self.lst_layers.size()
+        target_row = self.lst_layers.nearest(event.y)
+        if 0 <= target_row < total and target_row != self._drag_list_idx:
+            self._drag_started_moved = True
+            self.lst_layers.configure(cursor="fleur")
+            self.lst_layers.selection_clear(0, tk.END)
+            self.lst_layers.selection_set(target_row)
+
+    def _on_list_release(self, event: tk.Event) -> None:
+        self.lst_layers.configure(cursor="")
+        if self._drag_list_idx is None:
+            return
+        start_row = self._drag_list_idx
+        moved = self._drag_started_moved
+        self._drag_list_idx = None
+        self._drag_started_moved = False
+        if not moved:
+            return
+        total = self.lst_layers.size()
+        target_row = self.lst_layers.nearest(event.y)
+        if 0 <= target_row < total and target_row != start_row and self.on_reorder_layer is not None:
+            from_real = total - 1 - start_row
+            to_real = total - 1 - target_row
+            self.on_reorder_layer(from_real, to_real)
 
     def current_brush_target(self) -> str:
         return self.var_brush_target_display.get().split("|", 1)[0].strip()
@@ -386,6 +544,13 @@ class PSRightDock(ttk.Frame):
         self.var_contrast.set(100)
         self.var_saturation.set(100)
         self.var_filter.set("none")
+        self.var_lvl_black.set(0)
+        self.var_lvl_gamma.set(1.0)
+        self.var_lvl_white.set(255)
+        self.var_wb_temp.set(0)
+        self.var_wb_tint.set(0)
+        self.var_blur_px.set(0)
+        self.var_sharp_amt.set(0)
         self._emit_prop()
 
     def _emit_prop(self) -> None:
@@ -404,13 +569,6 @@ class PSRightDock(ttk.Frame):
     def _emit_ai_bg(self) -> None:
         self.on_generate_ai_bg(self.var_provider_display.get(), self.var_bg_prompt.get().strip())
 
-    def _handle_list_select(self, _e=None) -> None:
-        sel = self.lst_layers.curselection()
-        if not sel:
-            return
-        real_idx = self.lst_layers.size() - 1 - sel[0]
-        self.on_select_layer(real_idx)
-
     def set_providers(self, labels: list[str], default_label: str) -> None:
         self.cmb_ai_prov.configure(values=labels)
         if default_label:
@@ -425,20 +583,20 @@ class PSRightDock(ttk.Frame):
         self.lst_layers.delete(0, tk.END)
         for real_idx in range(len(layers) - 1, -1, -1):
             lay = layers[real_idx]
-            eye = "👁" if lay.visible else "—"
+            eye = "👁" if lay.visible else "○"
             lck = "🔒" if lay.locked else " "
             msk = "🎭" if (lay.mask_path and lay.mask_path.exists()) else ""
             if lay.kind == "text":
                 icon = "T"
             elif lay.kind == "empty":
-                icon = "⬜"
+                icon = "◯" if lay.shape == "ellipse" else "⬜"
             elif lay.kind == "paint":
                 icon = "🖌"
             elif lay.processed_path:
                 icon = "✂"
             else:
                 icon = "🖼"
-            self.lst_layers.insert(tk.END, f" {eye}{lck} [{icon}{msk}] {lay.name}")
+            self.lst_layers.insert(tk.END, f" {eye}  {lck}[{icon}{msk}] {lay.name}")
         self.lst_layers.selection_clear(0, tk.END)
         if selected_idx is not None and 0 <= selected_idx < len(layers):
             self.lst_layers.selection_set(len(layers) - 1 - selected_idx)
@@ -458,7 +616,6 @@ class PSRightDock(ttk.Frame):
             self.var_skew_y.set(int(round(lay.skew_y)))
             self.var_caption.set(lay.text if lay.kind == "text" else lay.polaroid_caption)
             self.var_font_family.set(lay.font_family or DEFAULT_FONT_LABEL)
-
             self.var_frame_style.set("polaroid" if lay.polaroid_style else lay.frame_style)
             self.var_border.set(int(lay.border_px))
             self.var_radius.set(int(lay.corner_radius))
@@ -466,15 +623,25 @@ class PSRightDock(ttk.Frame):
             self.var_fill_alpha.set(int(lay.fill_alpha * 100))
             self.var_shadow.set(lay.shadow)
             self.var_shadow_alpha.set(int(lay.shadow_opacity * 100))
+            self.var_shadow_dx.set(int(lay.shadow_dx))
+            self.var_shadow_dy.set(int(lay.shadow_dy))
+            self.var_shadow_blur.set(int(lay.shadow_blur))
             self.var_stroke_px.set(int(lay.stroke_px))
             self.var_glow_px.set(int(lay.glow_px))
             self.var_grad_overlay.set(bool(lay.gradient_overlay))
             self.var_grad_alpha.set(int(lay.gradient_opacity * 100))
-
+            self.var_grad_angle.set(int(round(lay.gradient_angle)))
             self.var_brightness.set(int(lay.brightness * 100))
             self.var_contrast.set(int(lay.contrast * 100))
             self.var_saturation.set(int(lay.saturation * 100))
             self.var_filter.set(lay.color_filter)
+            self.var_lvl_black.set(int(lay.levels_black))
+            self.var_lvl_gamma.set(round(float(lay.levels_gamma), 1))
+            self.var_lvl_white.set(int(lay.levels_white))
+            self.var_wb_temp.set(int(lay.wb_temp))
+            self.var_wb_tint.set(int(lay.wb_tint))
+            self.var_blur_px.set(int(round(lay.blur_px)))
+            self.var_sharp_amt.set(int(lay.sharpen_amount))
         finally:
             self._syncing = False
 
@@ -506,7 +673,6 @@ class PSRightDock(ttk.Frame):
             lay.text = self.var_caption.get()
         else:
             lay.polaroid_caption = self.var_caption.get()
-
         fs = self.var_frame_style.get()
         lay.frame_style = fs
         lay.polaroid_style = fs == "polaroid"
@@ -516,15 +682,28 @@ class PSRightDock(ttk.Frame):
         lay.fill_alpha = max(0.0, min(1.0, self.var_fill_alpha.get() / 100.0))
         lay.shadow = bool(self.var_shadow.get())
         lay.shadow_opacity = max(0.1, min(0.95, self.var_shadow_alpha.get() / 100.0))
-        lay.stroke_px = max(0, min(40, int(self.var_stroke_px.get())))
-        lay.glow_px = max(0, min(50, int(self.var_glow_px.get())))
+        try:
+            lay.shadow_dx = max(-60, min(60, int(self.var_shadow_dx.get())))
+            lay.shadow_dy = max(-60, min(60, int(self.var_shadow_dy.get())))
+            lay.shadow_blur = max(0, min(40, int(self.var_shadow_blur.get())))
+            lay.stroke_px = max(0, min(40, int(self.var_stroke_px.get())))
+            lay.glow_px = max(0, min(50, int(self.var_glow_px.get())))
+            lay.gradient_angle = float(self.var_grad_angle.get()) % 360.0
+            lay.levels_black = max(0, min(220, int(self.var_lvl_black.get())))
+            lay.levels_gamma = max(0.3, min(2.8, float(self.var_lvl_gamma.get())))
+            lay.levels_white = max(lay.levels_black + 15, min(255, int(self.var_lvl_white.get())))
+        except tk.TclError:
+            pass
         lay.gradient_overlay = bool(self.var_grad_overlay.get())
         lay.gradient_opacity = max(0.05, min(1.0, self.var_grad_alpha.get() / 100.0))
-
         lay.brightness = max(0.2, min(2.0, self.var_brightness.get() / 100.0))
         lay.contrast = max(0.2, min(2.0, self.var_contrast.get() / 100.0))
         lay.saturation = max(0.0, min(2.0, self.var_saturation.get() / 100.0))
         lay.color_filter = self.var_filter.get()
+        lay.wb_temp = max(-100, min(100, int(self.var_wb_temp.get())))
+        lay.wb_tint = max(-100, min(100, int(self.var_wb_tint.get())))
+        lay.blur_px = max(0.0, min(25.0, float(self.var_blur_px.get())))
+        lay.sharpen_amount = max(0, min(250, int(self.var_sharp_amt.get())))
 
     def _on_brush_slider(self, _val: str) -> None:
         px = max(4, min(220, int(round(float(self.var_brush_size.get())))))

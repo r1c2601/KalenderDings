@@ -39,6 +39,7 @@ from kalenderdings.gui.studio.ps_options_bar import PSOptionsBar
 from kalenderdings.gui.studio.ps_right_dock import PSRightDock
 from kalenderdings.gui.studio.ps_toolbar import PSToolbar
 from kalenderdings.gui.studio.studio_dialogs import NewCanvasDialog, ShortcutsDialog
+from kalenderdings.gui.studio.video_frame_dialog import VideoFrameDialog
 from kalenderdings.gui.theme import PALETTE, apply_ultrachic_theme
 
 
@@ -191,6 +192,7 @@ class CollageDialog(tk.Toplevel):
             on_selection_clear=self._clear_selection,
             on_new_canvas=self._open_new_canvas_dialog,
             on_swap_orientation=self._swap_canvas_orientation,
+            on_video_frame=self._open_video_frame_dialog,
         )
         self.options_bar.pack(side=tk.TOP, fill=tk.X, padx=8, pady=(6, 4))
 
@@ -287,6 +289,9 @@ class CollageDialog(tk.Toplevel):
             on_pick_glow_color=lambda: self._pick_style_color("glow_color"),
             on_pick_grad1_color=lambda: self._pick_style_color("gradient_color1"),
             on_pick_grad2_color=lambda: self._pick_style_color("gradient_color2"),
+            on_pick_shadow_color=lambda: self._pick_style_color("shadow_color"),
+            on_toggle_vis_idx=self._toggle_visibility_idx,
+            on_reorder_layer=self._reorder_layer,
         )
         self.right_dock.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
 
@@ -1208,6 +1213,47 @@ class CollageDialog(tk.Toplevel):
         self.var_status.set(f"🔒 '{lay.name}' {'gesperrt' if lay.locked else 'entsperrt'}.")
         self._sync_ui()
 
+    def _open_video_frame_dialog(self) -> None:
+        def _on_pick(frame_path: Path, label: str) -> None:
+            self._push_undo()
+            self.doc.layers.append(
+                Layer(
+                    name=f"Video: {label}",
+                    kind="image",
+                    image_path=frame_path,
+                    x_rel=0.5,
+                    y_rel=0.5,
+                    width_rel=0.65,
+                    height_rel=None,
+                    border_px=0,
+                    shadow=False,
+                )
+            )
+            self.selected_layer_idx = len(self.doc.layers) - 1
+            self.var_status.set(f"🎬 Video-Frame '{label}' als Ebene eingefügt.")
+            self._sync_ui()
+
+        VideoFrameDialog(self, self.app_data_dir / "images", _on_pick)
+
+    def _toggle_visibility_idx(self, idx: int) -> None:
+        if 0 <= idx < len(self.doc.layers):
+            self._push_undo()
+            lay = self.doc.layers[idx]
+            lay.visible = not lay.visible
+            self.var_status.set(f"{'👁' if lay.visible else '○'} '{lay.name}' {'sichtbar' if lay.visible else 'ausgeblendet'}.")
+            self._sync_ui()
+
+    def _reorder_layer(self, from_idx: int, to_idx: int) -> None:
+        n = len(self.doc.layers)
+        if not (0 <= from_idx < n and 0 <= to_idx < n) or from_idx == to_idx:
+            return
+        self._push_undo()
+        lay = self.doc.layers.pop(from_idx)
+        self.doc.layers.insert(to_idx, lay)
+        self.selected_layer_idx = to_idx
+        self.var_status.set(f"↕ Ebene '{lay.name}' verschoben.")
+        self._sync_ui()
+
     def _toggle_visibility(self) -> None:
         lay = self._get_selected_layer()
         if not lay:
@@ -1358,6 +1404,13 @@ class CollageDialog(tk.Toplevel):
         lay.corner_radius = 0
         lay.skew_x = 0.0
         lay.skew_y = 0.0
+        lay.levels_black = 0
+        lay.levels_gamma = 1.0
+        lay.levels_white = 255
+        lay.wb_temp = 0
+        lay.wb_tint = 0
+        lay.blur_px = 0.0
+        lay.sharpen_amount = 0
         self.var_status.set(f"↺ '{lay.name}' zurückgesetzt.")
         self._sync_ui()
 

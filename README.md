@@ -1,6 +1,13 @@
-# KalenderDings v1.1.3
+# KalenderDings v1.2.0
 
 Desktop-Kalendergenerator für **A4 bis A0** im ultrachicken Darkmode – mit eigenem **Flieger-Tauben-Logo (`kalenderdings.ico` + `kalenderpiep.png`)**, 3-Sekunden-Splashscreen, voll maximier- & ablegbarem **Photoshop-Studio**, Transparenz-/Frame-Effekten, Studio-Vorlagen und 14-Seiten-PDF.
+
+## Neu in v1.2.0 (Filter-Labor, Alpha-Schlagschatten, Video-Frame & Direkt-Ebenen-Panel)
+- **Direktes Ebenen-Panel (wie in Photoshop):** Klick direkt vorn auf das **Auge (`👁`/`○`)** schaltet jede Ebene sofort ein/aus; **Drag & Drop** verschiebt Ebenen per Maus direkt in der Liste. Darunter sitzt jetzt eine einzige, ultrakompakte Button-Reihe (`+🖼`, `+⬜`, `+T`, `⧉`, `🔒`, `🎭`, `🗑`) mit Mouseover-Tooltips.
+- **Mehr Platz für die Vorschau im Hauptfenster:** Der rechte Studio-Block im Kalender-Generator wurde verschlankt, sodass die Live-Vorschau spürbar mehr Raum bekommt.
+- **Echter Alpha-Schlagschatten & Verlaufs-Winkel (`Effekte`-Tab):** Konturgenauer Schlagschatten jetzt auch für **freigestellte PNGs, Masken und Formen** – mit Versatz (`X`/`Y`), Weichzeichnung (`Weich`), Farbe (`🎨`) und Deckkraft. Verlaufsüberlagerungen unterstützen jetzt beliebige **Winkel (`0°–360°`)**.
+- **Farb- & Filter-Labor (`Farbe`-Tab, `filter_lab.py`):** Tonwertkorrektur / Gradation (**Schwarzpunkt / Gamma / Weißpunkt**), **Weißabgleich** (Temperatur & Tönung), **Weichzeichner (Gaussian Blur)** und **Schärfen (Unsharp Mask)** – komplett zerstörungsfrei und in `.kdsd` speicherbar.
+- **🎬 Frame aus Video ziehen (`📁 Datei ▾`, `video_frame.py`):** Video öffnen, per Zeitleiste oder Einzelbild-Tasten (`−5s`, `−1s`, `−1 Fr`, `+1 Fr`, `+1s`, `+5s`) zur perfekten Stelle spulen und den Frame in voller Auflösung direkt als neue Bild-Ebene übernehmen (nutzt lokal vorhandenes `ffmpeg`, damit die EXE schlank bleibt).
 
 ## Hotfix v1.1.3 (Präzisions-Radiergummi & sauberer Format-/Hintergrund-Abgleich)
 - **Pixelgenauer Radiergummi (auch auf gedrehten, geneigten & schattierten Ebenen):**

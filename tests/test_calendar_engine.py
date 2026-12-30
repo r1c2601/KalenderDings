@@ -815,3 +815,75 @@ def test_v113_precision_eraser_on_rotated_layer_and_project_delete(tmp_path) -> 
     assert store.load(2027, 0, side="back") is not None
     assert store.delete(2027, 0, side="back") is True
     assert store.load(2027, 0, side="back") is None
+
+
+def test_v120_alpha_shadow_gradient_angle_filter_lab_and_video_helper(tmp_path) -> None:
+    from PIL import Image, ImageDraw
+
+    from kalenderdings.core.renderer.filter_lab import apply_levels_and_wb
+    from kalenderdings.core.renderer.layer_engine import Layer, LayerDocument, LayerEngine
+    from kalenderdings.core.renderer.project_store import StudioProjectStore
+    from kalenderdings.core.renderer.video_frame import find_ffmpeg_binary
+
+    # 1. Freigestellter roter Kreis (RGBA mit transparenten Ecken) + echter Alpha-Schlagschatten (dx=18, dy=18)
+    cutout_png = tmp_path / "cutout_circle.png"
+    im = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+    ImageDraw.Draw(im).ellipse([40, 40, 160, 160], fill=(220, 40, 40, 255))
+    im.save(cutout_png)
+
+    doc = LayerDocument(width=600, height=600, bg_transparent=True, bg_texture="transparent")
+    lay = Layer(
+        name="Freigestellt",
+        kind="image",
+        image_path=cutout_png,
+        x_rel=0.5,
+        y_rel=0.5,
+        width_rel=0.4,
+        height_rel=0.4,
+        shadow=True,
+        shadow_dx=22,
+        shadow_dy=22,
+        shadow_blur=4,
+        shadow_opacity=0.8,
+        shadow_color="#000000",
+        gradient_overlay=True,
+        gradient_angle=90.0,
+        gradient_color1="#14b8a6",
+        gradient_color2="#f97316",
+        gradient_opacity=0.5,
+        levels_black=15,
+        levels_gamma=1.3,
+        levels_white=245,
+        wb_temp=25,
+        wb_tint=-10,
+        blur_px=1.0,
+        sharpen_amount=80,
+    )
+    doc.layers.append(lay)
+    rendered = LayerEngine.render_image(doc, 600, 600, show_checkerboard=False)
+    assert rendered.size == (600, 600)
+    # Ecke des Bildes bleibt transparent (kein eckiger Kasten-Schatten!)
+    assert rendered.getpixel((5, 5))[3] == 0
+    # Rechts unten versetzt hinter dem Kreis muss Schatten-Alpha sichtbar sein!
+    # Kreis-Radius ~72px um (300,300), Schatten-Zentrum bei (322,322) -> (375, 375) liegt im Schatten!
+    assert rendered.getpixel((372, 372))[3] > 20
+
+    # 2. Filter-Labor direkt prüfen (Warm-Weißabgleich erhöht Rot relativ zu Blau)
+    neutral = Image.new("RGBA", (60, 60), (128, 128, 128, 255))
+    warm = apply_levels_and_wb(neutral, wb_temp=60, levels_gamma=1.2)
+    wr, wg, wb, wa = warm.getpixel((30, 30))
+    assert wr > wb and wa == 255
+
+    # 3. ProjectStore Roundtrip für alle neuen v1.2.0 Felder
+    store = StudioProjectStore(tmp_path / "projects")
+    store.save(2027, 5, doc)
+    loaded = store.load(2027, 5)
+    assert loaded is not None
+    l0 = loaded.layers[0]
+    assert l0.shadow_dx == 22 and l0.shadow_dy == 22 and l0.shadow_color == "#000000"
+    assert abs(l0.gradient_angle - 90.0) < 0.01
+    assert l0.levels_black == 15 and abs(l0.levels_gamma - 1.3) < 0.01 and l0.levels_white == 245
+    assert l0.wb_temp == 25 and l0.wb_tint == -10 and abs(l0.blur_px - 1.0) < 0.01 and l0.sharpen_amount == 80
+
+    # 4. Video-Helper läuft ohne Absturz (egal ob ffmpeg auf dem Test-System installiert ist)
+    _ = find_ffmpeg_binary()

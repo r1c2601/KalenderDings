@@ -219,7 +219,7 @@ class KalenderDingsApp(tk.Tk):
         body.pack(fill=tk.BOTH, expand=True)
         body.columnconfigure(0, weight=0, minsize=305)
         body.columnconfigure(1, weight=1)
-        body.columnconfigure(2, weight=0, minsize=320)
+        body.columnconfigure(2, weight=0, minsize=245)
         body.rowconfigure(0, weight=1)
 
         self._build_left_config(body)
@@ -383,10 +383,10 @@ class KalenderDingsApp(tk.Tk):
 
     def _build_right_studio(self, parent: ttk.Frame) -> None:
         right = ttk.Frame(parent)
-        right.grid(row=0, column=2, sticky=tk.NSEW, padx=(10, 0))
+        right.grid(row=0, column=2, sticky=tk.NSEW, padx=(6, 0))
 
         # Karte 1: KI-Studio
-        lf_ai = ttk.LabelFrame(right, text="KI-Studio & Bild-Engine", padding=10)
+        lf_ai = ttk.LabelFrame(right, text="KI-Studio", padding=7)
         lf_ai.pack(fill=tk.X, pady=(0, 10))
 
         ttk.Label(lf_ai, text="KI-Anbieter (konfigurierbar in ⚙):", style="Card.TLabel").pack(anchor=tk.W)
@@ -424,22 +424,22 @@ class KalenderDingsApp(tk.Tk):
         self.btn_gen_ai.pack(fill=tk.X, pady=(0, 4))
 
         ttk.Button(
-            lf_ai, text="📋 Bild aus Zwischenablage einfügen", command=self._paste_clipboard_image
+            lf_ai, text="📋 Aus Zwischenablage", command=self._paste_clipboard_image
         ).pack(fill=tk.X)
 
         # Karte 2: Collage & Ebenen-Studio
-        lf_col = ttk.LabelFrame(right, text="Collage & Ebenen-Studio (Maus + Ebenen)", padding=10)
+        lf_col = ttk.LabelFrame(right, text="Foto- & Ebenen-Studio", padding=7)
         lf_col.pack(fill=tk.X)
 
         ttk.Button(
             lf_col,
-            text="⊞  Studio für diese Seite öffnen…",
+            text="⊞  Seiten-Studio öffnen…",
             style="Coral.TButton",
             command=self._open_collage_dialog,
         ).pack(fill=tk.X, pady=(0, 5))
         ttk.Button(
             lf_col,
-            text="🎨 Freies Studio (eigenes Projekt)…",
+            text="🎨 Freies Studio…",
             command=self._open_free_studio_dialog,
         ).pack(fill=tk.X, pady=(0, 8))
 
@@ -456,7 +456,7 @@ class KalenderDingsApp(tk.Tk):
             lf_col,
             text="Eigene Termine: 0 aktiv",
             style="Muted.TLabel",
-            wraplength=280,
+            wraplength=220,
         )
         self.lbl_events_info.pack(anchor=tk.W, pady=(4, 0))
 

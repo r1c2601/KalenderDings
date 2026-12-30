@@ -32,6 +32,7 @@ class PSOptionsBar(tk.Frame):
         on_selection_clear: Callable[[], None] | None = None,
         on_new_canvas: Callable[[], None] | None = None,
         on_swap_orientation: Callable[[], None] | None = None,
+        on_video_frame: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(
             parent,
@@ -79,6 +80,8 @@ class PSOptionsBar(tk.Frame):
             file_menu.add_separator()
         file_menu.add_command(label="💾 Als Studio-Datei speichern (.kdsd)…", command=on_save_kdsd)
         file_menu.add_command(label="📂 Studio-Datei öffnen (.kdsd)…", command=on_load_kdsd)
+        if on_video_frame:
+            file_menu.add_command(label="🎬 Frame aus Video ziehen…", command=on_video_frame)
         file_menu.add_separator()
         file_menu.add_command(label="🖼 Flach exportieren (.png / .jpg / .webp / .pdf)…", command=on_export_flat)
         file_mb.configure(menu=file_menu)
