@@ -38,8 +38,8 @@ from kalenderdings.gui.studio.crop_dialog import CropDialog
 from kalenderdings.gui.studio.ps_options_bar import PSOptionsBar
 from kalenderdings.gui.studio.ps_right_dock import PSRightDock
 from kalenderdings.gui.studio.ps_toolbar import PSToolbar
+from kalenderdings.gui.studio.studio_dialogs import NewCanvasDialog, ShortcutsDialog
 from kalenderdings.gui.theme import PALETTE, apply_ultrachic_theme
-
 
 
 def attach_page_background_layer(doc: LayerDocument, image_path: Path, lock: bool = True) -> Layer:
@@ -68,7 +68,7 @@ def attach_page_background_layer(doc: LayerDocument, image_path: Path, lock: boo
 
 
 class CollageDialog(tk.Toplevel):
-    """Eigenständiges, voll maximier- & ablegbares Photoshop2go-Studio (v1.0.0)."""
+    """Eigenständiges, voll maximier- & ablegbares Photoshop2go-Studio (v1.1.2)."""
 
     def __init__(
         self,
@@ -78,15 +78,16 @@ class CollageDialog(tk.Toplevel):
         month_label: str,
         year: int,
         month: int,
-        on_apply: Callable[[Path], None],
+        on_apply: Callable[[Path], None] | None,
         on_settings_changed: Callable[[], None] | None = None,
         side: str = "front",
         existing_page_image: Path | None = None,
+        canvas_size: tuple[int, int] | None = None,
+        standalone: bool = False,
     ) -> None:
         super().__init__(parent)
         self.side = side
-        side_suffix = " (Rückseite)" if side == "back" else ""
-        self.title(f"KalenderDings Studio – {month_label} {year}{side_suffix}")
+        self.standalone = standalone or (on_apply is None)
         sw = max(960, self.winfo_screenwidth() - 60)
         sh = max(620, self.winfo_screenheight() - 90)
         win_w = min(1340, sw)
@@ -107,14 +108,17 @@ class CollageDialog(tk.Toplevel):
         self.on_settings_changed = on_settings_changed
         self._is_fullscreen = False
         self._active_selection: SelectionShape | None = None
+        self._transform_snapshot: LayerDocument | None = None
 
-        loaded = self.project_store.load(year, month, side=side)
+        doc_w, doc_h = canvas_size if canvas_size else (1600, 1200)
         self._pending_new_page_bg: Path | None = None
+
+        loaded = None if self.standalone else self.project_store.load(year, month, side=side)
         if loaded is not None:
             self.doc = loaded
-            init_msg = f"Projekt geladen ({month_label} {year}{side_suffix}, {len(loaded.layers)} Ebenen) • Dreh-Knopf = Rotieren • Leertaste = Pan"
+            # Falls die alte Projektdatei noch starr 1600x1200 war, aber die Seite hochkant ist und ein neues Seitenbild kommt
+            init_msg = f"Projekt geladen ({len(loaded.layers)} Ebenen)"
             if existing_page_image and existing_page_image.exists():
-                # Prüfen, ob im Hauptfenster ein NEUES Bild (nicht das eigene gerenderte Studio-Exportbild) liegt
                 is_own_export = existing_page_image.name.startswith(f"collage_{year}_{month:02d}")
                 cur_bg = next((l for l in self.doc.layers if l.name in ("Seiten-Hintergrund", "KI-Hintergrund")), None)
                 already_same = cur_bg is not None and cur_bg.image_path == existing_page_image
@@ -124,17 +128,17 @@ class CollageDialog(tk.Toplevel):
             col_cfg = self.settings_store.load().get("collage", {})
             def_tex = str(col_cfg.get("default_texture", "transparent"))
             self.doc = LayerDocument(
-                width=1600,
-                height=1200,
+                width=doc_w,
+                height=doc_h,
                 bg_color=str(col_cfg.get("default_bg_color", "#161e2a")),
                 bg_texture=def_tex,
                 bg_transparent=(def_tex == "transparent"),
             )
-            if existing_page_image and existing_page_image.exists():
+            if not self.standalone and existing_page_image and existing_page_image.exists():
                 attach_page_background_layer(self.doc, existing_page_image, lock=True)
-                init_msg = "Seitenbild als gesperrten 'Seiten-Hintergrund' übernommen (🔒 zum Entsperren) – jetzt Text oder Motive draufsetzen!"
+                init_msg = f"Seitenbild übernommen ({doc_w}×{doc_h} px)"
             else:
-                init_msg = "Links 'Foto' (O), 'Pinsel' (B), 'Radier' (E) oder Datei (.kdsd) öffnen • Pfeile = 1px • Strg = Feinmodus"
+                init_msg = f"Bereit ({doc_w}×{doc_h} px)"
 
         self.selected_layer_idx: int | None = len(self.doc.layers) - 1 if self.doc.layers else None
         self._undo_stack: list[LayerDocument] = []
@@ -142,12 +146,23 @@ class CollageDialog(tk.Toplevel):
         self._provider_map: dict[str, dict[str, Any]] = {}
         self.var_status = tk.StringVar(value=init_msg)
 
+        self._update_window_title()
         self._build_ui()
         self._reload_providers()
         self._sync_ui()
         self._bind_shortcuts()
         if self._pending_new_page_bg is not None:
             self.after(200, self._prompt_adopt_new_page_bg)
+
+    def _update_window_title(self) -> None:
+        ori_txt = "Hochkant" if self.doc.height > self.doc.width else ("Quadrat" if self.doc.width == self.doc.height else "Quer")
+        if self.standalone:
+            self.title(f"KalenderDings Studio – Freies Projekt ({self.doc.width}×{self.doc.height}, {ori_txt})")
+        else:
+            side_suffix = " (Rückseite)" if self.side == "back" else ""
+            self.title(
+                f"KalenderDings Studio – {self.month_label} {self.year}{side_suffix} ({self.doc.width}×{self.doc.height}, {ori_txt})"
+            )
 
     def _build_ui(self) -> None:
         self.options_bar = PSOptionsBar(
@@ -164,38 +179,58 @@ class CollageDialog(tk.Toplevel):
             on_toggle_fullscreen=self._toggle_fullscreen,
             on_open_settings=lambda: self._open_settings("collage"),
             on_brush_size_change=self._set_brush_size,
-            on_selection_keep=lambda: self._apply_selection_mask('keep_inside'),
-            on_selection_hide=lambda: self._apply_selection_mask('hide_inside'),
+            on_selection_keep=lambda: self._apply_selection_mask("keep_inside"),
+            on_selection_hide=lambda: self._apply_selection_mask("hide_inside"),
             on_selection_clear=self._clear_selection,
+            on_new_canvas=self._open_new_canvas_dialog,
+            on_swap_orientation=self._swap_canvas_orientation,
         )
         self.options_bar.pack(side=tk.TOP, fill=tk.X, padx=8, pady=(6, 4))
 
-        footer = ttk.Frame(self, padding=(10, 6))
+        # Kompakte Fußleiste: Links ⌨ Shortcuts + kurzer Status | Rechts Zoom-Regler + Speichern/Export + Schließen
+        footer = ttk.Frame(self, padding=(8, 5))
         footer.pack(side=tk.BOTTOM, fill=tk.X)
-        ttk.Label(footer, textvariable=self.var_status, foreground=PALETTE["fg_secondary"]).pack(side=tk.LEFT)
 
-        ttk.Button(footer, text="Schließen", command=self.destroy).pack(side=tk.RIGHT, padx=(6, 0))
         ttk.Button(
+            footer, text="⌨ Shortcuts", style="Mini.TButton", command=self._open_shortcuts_popup
+        ).pack(side=tk.LEFT, padx=(0, 8))
+
+        self.lbl_status = ttk.Label(
+            footer, textvariable=self.var_status, foreground=PALETTE["fg_secondary"], anchor=tk.W
+        )
+        self.lbl_status.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        ttk.Button(footer, text="Schließen", style="Mini.TButton", command=self.destroy).pack(
+            side=tk.RIGHT, padx=(6, 0)
+        )
+        self.btn_primary_action = ttk.Button(
             footer,
-            text="Speichern & für diese Seite übernehmen",
+            text="Flach exportieren…" if self.standalone else "Speichern & übernehmen",
             style="Accent.TButton",
-            command=self._apply_collage,
-        ).pack(side=tk.RIGHT, padx=(10, 0))
+            command=self._export_flat_dialog if self.standalone else self._apply_collage,
+        )
+        self.btn_primary_action.pack(side=tk.RIGHT, padx=(8, 0))
 
         # Word-Stil Zoom-Schieberegler am unteren Rand (25%–300% + Einpassen)
         self._zoom_syncing = False
         self.var_zoom_slider = tk.IntVar(value=100)
         self.var_zoom_lbl = tk.StringVar(value="Einp.")
         z_bar = ttk.Frame(footer)
-        z_bar.pack(side=tk.RIGHT, padx=(8, 4))
-        ttk.Button(z_bar, text="Einp.", style="Mini.TButton", width=5, command=self._zoom_fit).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(z_bar, text="−", style="Mini.TButton", width=2, command=lambda: self._step_zoom(-10)).pack(side=tk.LEFT)
+        z_bar.pack(side=tk.RIGHT, padx=(6, 2))
+        ttk.Button(z_bar, text="Einp.", style="Mini.TButton", width=5, command=self._zoom_fit).pack(
+            side=tk.LEFT, padx=(0, 3)
+        )
+        ttk.Button(z_bar, text="−", style="Mini.TButton", width=2, command=lambda: self._step_zoom(-15)).pack(
+            side=tk.LEFT
+        )
         ttk.Scale(
-            z_bar, from_=25, to=300, variable=self.var_zoom_slider, length=120, command=self._on_zoom_slider
-        ).pack(side=tk.LEFT, padx=4)
-        ttk.Button(z_bar, text="+", style="Mini.TButton", width=2, command=lambda: self._step_zoom(10)).pack(side=tk.LEFT)
+            z_bar, from_=25, to=300, variable=self.var_zoom_slider, length=105, command=self._on_zoom_slider
+        ).pack(side=tk.LEFT, padx=3)
+        ttk.Button(z_bar, text="+", style="Mini.TButton", width=2, command=lambda: self._step_zoom(15)).pack(
+            side=tk.LEFT
+        )
         ttk.Label(z_bar, textvariable=self.var_zoom_lbl, width=5, anchor=tk.E, foreground=PALETTE["teal_bright"]).pack(
-            side=tk.LEFT, padx=(4, 0)
+            side=tk.LEFT, padx=(3, 0)
         )
 
         workspace = ttk.Frame(self, padding=(8, 2, 8, 2))
@@ -241,10 +276,10 @@ class CollageDialog(tk.Toplevel):
             on_remove_mask=self._remove_layer_mask,
             on_add_paint_layer=self._add_paint_layer,
             on_brush_size_changed=self._on_dock_brush_size,
-            on_pick_stroke_color=lambda: self._pick_style_color('stroke_color'),
-            on_pick_glow_color=lambda: self._pick_style_color('glow_color'),
-            on_pick_grad1_color=lambda: self._pick_style_color('gradient_color1'),
-            on_pick_grad2_color=lambda: self._pick_style_color('gradient_color2'),
+            on_pick_stroke_color=lambda: self._pick_style_color("stroke_color"),
+            on_pick_glow_color=lambda: self._pick_style_color("glow_color"),
+            on_pick_grad1_color=lambda: self._pick_style_color("gradient_color1"),
+            on_pick_grad2_color=lambda: self._pick_style_color("gradient_color2"),
         )
         self.right_dock.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
 
@@ -266,11 +301,128 @@ class CollageDialog(tk.Toplevel):
             get_selection=lambda: self._active_selection,
             on_selection_changed=self._on_selection_changed,
             on_clone_stroke=self._on_clone_stroke,
-            on_clone_source_set=lambda pt: self.var_status.set(f'🩹 Kopierstempel-Quelle gesetzt ({int(pt[0]*100)}%, {int(pt[1]*100)}%) – jetzt malen!'),
+            on_clone_source_set=lambda pt: self.var_status.set(
+                f"🩹 Quelle ({int(pt[0]*100)}%, {int(pt[1]*100)}%) gesetzt"
+            ),
             on_zoom_synced=self._sync_zoom_controls,
+            on_context_action=self._on_context_action,
         )
         self.canvas_view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
+    # --- Neue Arbeitsfläche, Hoch/Quer & Shortcuts-Popup ---
+    def _open_shortcuts_popup(self) -> None:
+        ShortcutsDialog(self)
+
+    def _open_new_canvas_dialog(self) -> None:
+        def _create(w: int, h: int, transparent: bool, detach: bool) -> None:
+            self._push_undo()
+            self.doc = LayerDocument(
+                width=w,
+                height=h,
+                bg_color="#161e2a",
+                bg_texture="transparent" if transparent else "none",
+                bg_transparent=transparent,
+            )
+            self.selected_layer_idx = None
+            self._active_selection = None
+            if detach:
+                self.standalone = True
+                self.btn_primary_action.configure(text="Flach exportieren…", command=self._export_flat_dialog)
+            self._update_window_title()
+            self._zoom_fit()
+            self.var_status.set(f"✨ Neue Arbeitsfläche ({w}×{h} px)")
+            self._sync_ui()
+
+        NewCanvasDialog(self, self.doc.width, self.doc.height, _create)
+
+    def _swap_canvas_orientation(self) -> None:
+        self._push_undo()
+        self.doc.width, self.doc.height = self.doc.height, self.doc.width
+        self._update_window_title()
+        self.var_status.set(f"⇄ Format gedreht ({self.doc.width}×{self.doc.height} px)")
+        self.canvas_view.refresh()
+
+    def _on_context_action(self, action: str) -> None:
+        if action == "transform":
+            self._enter_free_transform()
+        elif action == "duplicate":
+            self._duplicate_layer()
+        elif action == "bring_front":
+            self._bring_to_front()
+        elif action == "send_back":
+            self._send_to_back()
+        elif action == "add_mask":
+            self._add_layer_mask()
+        elif action == "toggle_lock":
+            self._toggle_lock()
+        elif action == "delete":
+            self._delete_layer()
+        elif action == "add_photo":
+            self._add_photo_layers()
+        elif action == "add_text":
+            self._add_text_layer()
+        elif action == "swap_ori":
+            self._swap_canvas_orientation()
+
+    def _bring_to_front(self) -> None:
+        if self.selected_layer_idx is None or self.selected_layer_idx >= len(self.doc.layers) - 1:
+            return
+        self._push_undo()
+        lay = self.doc.layers.pop(self.selected_layer_idx)
+        self.doc.layers.append(lay)
+        self.selected_layer_idx = len(self.doc.layers) - 1
+        self._sync_ui()
+
+    def _send_to_back(self) -> None:
+        if self.selected_layer_idx is None or self.selected_layer_idx <= 0:
+            return
+        self._push_undo()
+        lay = self.doc.layers.pop(self.selected_layer_idx)
+        self.doc.layers.insert(0, lay)
+        self.selected_layer_idx = 0
+        self._sync_ui()
+
+    # --- Adobe Strg+T Frei transformieren ---
+    def _enter_free_transform(self) -> None:
+        lay = self._get_selected_layer()
+        if not lay:
+            if self.doc.layers:
+                self.selected_layer_idx = len(self.doc.layers) - 1
+                lay = self.doc.layers[self.selected_layer_idx]
+            else:
+                return
+        if lay.locked:
+            self.var_status.set("🔒 Ebene gesperrt – zuerst entsperren.")
+            return
+        self._transform_snapshot = copy.deepcopy(self.doc)
+        self._on_toolbar_action("select")
+        self.var_status.set("↔ Frei transformieren (Enter = OK, Esc = Abbrechen)")
+        self._sync_ui()
+
+    def _confirm_free_transform(self) -> None:
+        if self._transform_snapshot is not None:
+            self._transform_snapshot = None
+            self.var_status.set("✓ Transformation übernommen.")
+
+    def _cancel_free_transform(self) -> bool:
+        if self._transform_snapshot is not None:
+            self.doc = self._transform_snapshot
+            self._transform_snapshot = None
+            self.var_status.set("✕ Transformation verworfen.")
+            self._sync_ui()
+            return True
+        return False
+
+    def _toggle_mask_mode_x(self, event: tk.Event) -> None:
+        if self._is_text_input_focused(event):
+            return
+        cur = self.right_dock.current_brush_target()
+        if cur == "mask_hide":
+            self.right_dock.var_brush_target_display.set("mask_reveal | Maske: Einblenden (Weiß)")
+            self.var_status.set("🎭 Maske: Einblenden (Weiß)")
+        else:
+            self.right_dock.var_brush_target_display.set("mask_hide | Maske: Ausblenden (Schwarz)")
+            self.var_status.set("🎭 Maske: Ausblenden (Schwarz)")
 
     def _prompt_adopt_new_page_bg(self) -> None:
         img = self._pending_new_page_bg
@@ -286,7 +438,7 @@ class CollageDialog(tk.Toplevel):
         ):
             self._push_undo()
             attach_page_background_layer(self.doc, img, lock=True)
-            self.var_status.set(f"🖼 '{img.name}' als Ebene 'Seiten-Hintergrund' übernommen.")
+            self.var_status.set(f"🖼 '{img.name}' als Hintergrund übernommen.")
             self._sync_ui()
 
     def _on_space_down(self, event: tk.Event) -> None:
@@ -346,18 +498,38 @@ class CollageDialog(tk.Toplevel):
         self.attributes("-fullscreen", self._is_fullscreen)
 
     def _bind_shortcuts(self) -> None:
+        # Adobe-Photoshop-Standard-Shortcuts
         self.bind("<Control-z>", lambda _e: self._undo())
-        self.bind("<Control-Z>", lambda _e: self._undo())
+        self.bind("<Control-Z>", lambda _e: self._redo())
+        self.bind("<Control-Shift-z>", lambda _e: self._redo())
+        self.bind("<Control-Shift-Z>", lambda _e: self._redo())
         self.bind("<Control-y>", lambda _e: self._redo())
         self.bind("<Control-Y>", lambda _e: self._redo())
-        self.bind("<Control-d>", lambda _e: self._duplicate_layer())
-        self.bind("<Control-D>", lambda _e: self._duplicate_layer())
+
+        self.bind("<Control-t>", lambda _e: self._enter_free_transform())
+        self.bind("<Control-T>", lambda _e: self._enter_free_transform())
+        self.bind("<Return>", lambda e: self._confirm_free_transform() if not self._is_text_input_focused(e) else None)
+
+        self.bind("<Control-j>", lambda _e: self._duplicate_layer())
+        self.bind("<Control-J>", lambda _e: self._duplicate_layer())
+        self.bind("<Control-d>", lambda _e: self._clear_selection_or_layer())
+        self.bind("<Control-D>", lambda _e: self._clear_selection_or_layer())
+
+        # Adobe Zoom-Shortcuts
+        self.bind("<Control-Key-0>", lambda _e: self._zoom_fit())
+        self.bind("<Control-Key-1>", lambda _e: (self._sync_zoom_controls(100), self.canvas_view.set_zoom_percent(100)))
+        self.bind("<Control-plus>", lambda _e: self._step_zoom(15))
+        self.bind("<Control-equal>", lambda _e: self._step_zoom(15))
+        self.bind("<Control-minus>", lambda _e: self._step_zoom(-15))
+
         self.bind("<F11>", lambda _e: self._toggle_fullscreen())
         self.bind("<KeyPress-space>", self._on_space_down)
         self.bind("<KeyRelease-space>", self._on_space_up)
         self.bind("<Escape>", lambda _e: self._on_escape_key())
         self.bind("<Delete>", lambda e: self._on_delete_key(e))
         self.bind("<BackSpace>", lambda e: self._on_delete_key(e))
+        self.bind("<x>", self._toggle_mask_mode_x)
+
         self.bind("<plus>", lambda e: self._brush_key_delta(e, 4))
         self.bind("<minus>", lambda e: self._brush_key_delta(e, -4))
         self.bind("<bracketright>", lambda e: self._brush_key_delta(e, 4))
@@ -375,7 +547,6 @@ class CollageDialog(tk.Toplevel):
         for key, tool in (
             ("v", "select"),
             ("m", "select_rect"),
-            ("u", "select_ellipse"),
             ("l", "select_lasso"),
             ("s", "clone"),
             ("o", "add_photo"),
@@ -384,7 +555,6 @@ class CollageDialog(tk.Toplevel):
             ("e", "eraser"),
             ("c", "crop"),
             ("w", "wand"),
-            ("a", "auto_cutout"),
             ("t", "text"),
             ("i", "pipette_bg"),
         ):
@@ -404,8 +574,15 @@ class CollageDialog(tk.Toplevel):
         lay.y_rel = max(0.0, min(1.0, lay.y_rel + dy_px / max(float(self.doc.height), 1.0)))
         self._on_canvas_layer_changed()
 
+    def _clear_selection_or_layer(self) -> None:
+        if self._active_selection is not None:
+            self._clear_selection()
+        elif self.selected_layer_idx is not None:
+            self._select_layer(None)
 
     def _on_escape_key(self) -> None:
+        if self._cancel_free_transform():
+            return
         if self._is_fullscreen:
             self._toggle_fullscreen()
         elif self._active_selection is not None:
@@ -423,7 +600,7 @@ class CollageDialog(tk.Toplevel):
         if sel is not None:
             sel.feather_px = self.options_bar.selection_feather_px()
             self._active_selection = sel
-            self.var_status.set("Auswahl aktiv: 'Entf' = Ausblenden • '🎭 Nur Ausw.' = Freistellen • 'Esc' = Aufheben")
+            self.var_status.set("Auswahl aktiv (Entf = Ausbl., Strg+D = Aufheben)")
         else:
             self._active_selection = None
 
@@ -434,11 +611,13 @@ class CollageDialog(tk.Toplevel):
 
     def _apply_selection_mask(self, mode: str) -> None:
         if self._active_selection is None or not self._active_selection.is_valid():
-            messagebox.showinfo("Keine Auswahl", "Bitte zuerst mit Rechteck (M), Ellipse (U) oder Lasso (L) einen Bereich aufziehen.", parent=self)
+            messagebox.showinfo(
+                "Keine Auswahl", "Bitte zuerst mit Auswahl (M) oder Lasso (L) einen Bereich aufziehen.", parent=self
+            )
             return
         lay = self._get_selected_layer()
         if not lay or lay.locked:
-            messagebox.showinfo("Ebene wählen", "Bitte eine entsperrte Ebene auswählen, auf die die Auswahl wirken soll.", parent=self)
+            messagebox.showinfo("Ebene wählen", "Bitte eine entsperrte Ebene auswählen.", parent=self)
             return
         self._push_undo()
         self._active_selection.feather_px = self.options_bar.selection_feather_px()
@@ -459,15 +638,13 @@ class CollageDialog(tk.Toplevel):
             doc_width=self.doc.width,
         )
         self._active_selection = None
-        self.var_status.set(
-            f"🎭 Auswahl auf '{lay.name}' angewendet ({'freigestellt' if mode == 'keep_inside' else 'ausgeblendet'})."
-        )
+        self.var_status.set(f"🎭 Auswahl {'freigestellt' if mode == 'keep_inside' else 'ausgeblendet'}.")
         self._sync_ui()
 
     def _on_clone_stroke(self, source_rel: tuple[float, float], points_rel: list[tuple[float, float]]) -> None:
         lay = self._get_selected_layer()
         if not lay or lay.locked or lay.kind != "image":
-            self.var_status.set("🩹 Kopierstempel benötigt eine ausgewählte, entsperrte Foto-Ebene.")
+            self.var_status.set("🩹 Kopierstempel benötigt eine entsperrte Foto-Ebene.")
             return
         src_img = lay.active_image_path()
         if src_img is None or not src_img.exists():
@@ -475,6 +652,7 @@ class CollageDialog(tk.Toplevel):
         self._push_undo()
         work_copy = self.app_data_dir / "images" / f"clone_{lay.id}_{uuid.uuid4().hex[:6]}.png"
         from PIL import Image as _PILImage
+
         with _PILImage.open(src_img) as im:
             im.convert("RGBA").save(work_copy, format="PNG")
         lay.processed_path = work_copy
@@ -501,7 +679,7 @@ class CollageDialog(tk.Toplevel):
             diam_x_rel=diam_x_rel,
             diam_y_rel=diam_y_rel,
         )
-        self.var_status.set(f"🩹 Kopierstempel auf '{lay.name}' angewendet.")
+        self.var_status.set(f"🩹 Stempel auf '{lay.name}' angewendet.")
         self._sync_ui()
 
     def _pick_style_color(self, attr_name: str) -> None:
@@ -514,10 +692,6 @@ class CollageDialog(tk.Toplevel):
             self._push_undo()
             setattr(lay, attr_name, chosen[1])
             self._sync_ui()
-
-    def _exit_fullscreen_if_active(self) -> None:
-        if self._is_fullscreen:
-            self._toggle_fullscreen()
 
     def _shortcut_dispatch(self, event: tk.Event, tool_key: str) -> None:
         if self._is_text_input_focused(event):
@@ -533,36 +707,38 @@ class CollageDialog(tk.Toplevel):
             self.toolbar.set_active_tool("brush")
             self.canvas_view.set_tool("brush")
             self.options_bar.set_tool_badge("🖌 Pinsel (B)")
-            self.var_status.set("🖌 Pinsel aktiv: Malt auf Mal-Ebene oder (bei Maske) weich auf die Ebenenmaske.")
+            self.var_status.set("🖌 Pinsel aktiv (X tauscht Masken-Modus)")
         elif tool_key == "eraser":
             self.toolbar.set_active_tool("eraser")
             self.canvas_view.set_tool("eraser")
             self.options_bar.set_tool_badge("🧽 Radierer (E)")
-            self.var_status.set("🧽 Radierer aktiv: Blendet Bereiche zerstörungsfrei über Ebenenmaske aus.")
+            self.var_status.set("🧽 Radierer aktiv (zerstörungsfreie Maske)")
         elif tool_key == "select_rect":
             self.toolbar.set_active_tool("select_rect")
             self.canvas_view.set_tool("select_rect")
             self.options_bar.set_tool_badge("▭ Rechteck (M)")
-            self.var_status.set("▭ Rechteck-Auswahl aufziehen • Entf = Ausblenden • '🎭 Nur Ausw.' = Freistellen")
+            self.var_status.set("▭ Rechteck-Auswahl aufziehen")
         elif tool_key == "select_ellipse":
             self.toolbar.set_active_tool("select_ellipse")
             self.canvas_view.set_tool("select_ellipse")
-            self.options_bar.set_tool_badge("◯ Ellipse (U)")
-            self.var_status.set("◯ Ellipsen-Auswahl aufziehen • Entf = Ausblenden • '🎭 Nur Ausw.' = Freistellen")
+            self.options_bar.set_tool_badge("◯ Ellipse")
+            self.var_status.set("◯ Ellipsen-Auswahl aufziehen")
         elif tool_key == "select_lasso":
             self.toolbar.set_active_tool("select_lasso")
             self.canvas_view.set_tool("select_lasso")
             self.options_bar.set_tool_badge("〰 Lasso (L)")
-            self.var_status.set("〰 Lasso-Auswahl frei um Motiv ziehen • Entf = Ausblenden • '🎭 Nur Ausw.' = Freistellen")
+            self.var_status.set("〰 Lasso-Auswahl aufziehen")
         elif tool_key == "clone":
             self.toolbar.set_active_tool("clone")
             self.canvas_view.set_tool("clone")
             self.options_bar.set_tool_badge("🩹 Stempel (S)")
-            self.var_status.set("🩹 Kopierstempel: Alt+Klick setzt die Quelle, danach über die Zielstelle malen.")
+            self.var_status.set("🩹 Alt+Klick = Quelle, Ziehen = Stempeln")
         elif tool_key == "add_photo":
             self._add_photo_layers()
         elif tool_key == "add_empty":
-            self._add_empty_layer()
+            self._add_empty_layer(shape="rect")
+        elif tool_key == "add_ellipse_shape":
+            self._add_empty_layer(shape="ellipse")
         elif tool_key == "crop":
             self._crop_layer()
         elif tool_key == "wand":
@@ -596,23 +772,25 @@ class CollageDialog(tk.Toplevel):
 
     def _undo(self) -> None:
         if not self._undo_stack:
-            self.var_status.set("Nichts zum Rückgängigmachen vorhanden.")
+            self.var_status.set("Nichts zum Rückgängigmachen.")
             return
         self._redo_stack.append(copy.deepcopy(self.doc))
         self.doc = self._undo_stack.pop()
         if self.selected_layer_idx is not None and self.selected_layer_idx >= len(self.doc.layers):
             self.selected_layer_idx = len(self.doc.layers) - 1 if self.doc.layers else None
+        self._update_window_title()
         self.var_status.set("↶ Rückgängig.")
         self._sync_ui()
 
     def _redo(self) -> None:
         if not self._redo_stack:
-            self.var_status.set("Nichts zum Wiederherstellen vorhanden.")
+            self.var_status.set("Nichts zum Wiederherstellen.")
             return
         self._undo_stack.append(copy.deepcopy(self.doc))
         self.doc = self._redo_stack.pop()
         if self.selected_layer_idx is not None and self.selected_layer_idx >= len(self.doc.layers):
             self.selected_layer_idx = len(self.doc.layers) - 1 if self.doc.layers else None
+        self._update_window_title()
         self.var_status.set("↷ Wiederhergestellt.")
         self._sync_ui()
 
@@ -636,7 +814,7 @@ class CollageDialog(tk.Toplevel):
         if idx is None:
             if self.selected_layer_idx is not None:
                 self.selected_layer_idx = None
-                self.var_status.set("Auswahl aufgehoben (Klick auf eine Ebene zum Bearbeiten).")
+                self.var_status.set("Auswahl aufgehoben.")
                 self._sync_ui()
             return
         if 0 <= idx < len(self.doc.layers):
@@ -667,7 +845,6 @@ class CollageDialog(tk.Toplevel):
             lay.name = f"Text: {lay.text[:16]}"
             self._sync_ui()
 
-
     def _set_brush_size(self, px: int) -> None:
         val = max(4, min(220, int(px)))
         self.right_dock.set_brush_size(val)
@@ -679,7 +856,7 @@ class CollageDialog(tk.Toplevel):
     def _nudge_brush_size(self, delta: int) -> None:
         cur = int(self.right_dock.var_brush_size.get())
         self._set_brush_size(cur + delta)
-        self.var_status.set(f"🖌 Pinsel-/Radierer-Größe: {self.right_dock.var_brush_size.get()} px")
+        self.var_status.set(f"🖌 Größe: {self.right_dock.var_brush_size.get()} px")
 
     def _brush_key_delta(self, event: tk.Event, delta: int) -> None:
         if self._is_text_input_focused(event):
@@ -712,7 +889,7 @@ class CollageDialog(tk.Toplevel):
         )
         self.selected_layer_idx = len(self.doc.layers) - 1
         self._on_toolbar_action("brush")
-        self.var_status.set("🖌 Neue transparente Mal-Ebene angelegt.")
+        self.var_status.set("🖌 Neue Mal-Ebene angelegt.")
         self._sync_ui()
 
     def _add_layer_mask(self) -> None:
@@ -724,7 +901,7 @@ class CollageDialog(tk.Toplevel):
         m_path = self.app_data_dir / "images" / f"mask_{lay.id}_{uuid.uuid4().hex[:6]}.png"
         ensure_white_mask(m_path, size=(1024, 1024))
         lay.mask_path = m_path
-        self.var_status.set(f"🎭 Ebenenmaske für '{lay.name}' angelegt (Radierer = ausblenden, Pinsel = einblenden).")
+        self.var_status.set(f"🎭 Maske für '{lay.name}' angelegt.")
         self._sync_ui()
 
     def _invert_layer_mask(self) -> None:
@@ -736,7 +913,7 @@ class CollageDialog(tk.Toplevel):
         shutil.copy2(lay.mask_path, new_m)
         invert_mask(new_m)
         lay.mask_path = new_m
-        self.var_status.set(f"🎭 Maske von '{lay.name}' invertiert.")
+        self.var_status.set("🎭 Maske invertiert.")
         self._sync_ui()
 
     def _remove_layer_mask(self) -> None:
@@ -745,7 +922,7 @@ class CollageDialog(tk.Toplevel):
             return
         self._push_undo()
         lay.mask_path = None
-        self.var_status.set(f"🎭 Ebenenmaske von '{lay.name}' entfernt.")
+        self.var_status.set("🎭 Maske entfernt.")
         self._sync_ui()
 
     def _on_brush_stroke(self, tool: str, points_rel: list[tuple[float, float]]) -> None:
@@ -789,7 +966,7 @@ class CollageDialog(tk.Toplevel):
 
         if use_mask:
             if lay is None:
-                self.var_status.set("Bitte zuerst eine Ebene für die Maske auswählen.")
+                self.var_status.set("Bitte zuerst eine Ebene wählen.")
                 return
             if lay.mask_path is None or not lay.mask_path.exists():
                 lay.mask_path = self.app_data_dir / "images" / f"mask_{lay.id}_{uuid.uuid4().hex[:6]}.png"
@@ -803,7 +980,6 @@ class CollageDialog(tk.Toplevel):
             bw = max(0.01, bx1 - bx0)
             bh = max(0.01, by1 - by0)
             local_pts = [((rx - bx0) / bw, (ry - by0) / bh) for rx, ry in points_rel]
-            # Exakte kreisrunde Größe in Canvas-Pixeln (unabhängig vom Seitenverhältnis der Ebene!)
             diam_x_rel = max(0.004, min(1.0, size_px / max(1.0, bw * self.doc.width)))
             diam_y_rel = max(0.004, min(1.0, size_px / max(1.0, bh * self.doc.height)))
             apply_stroke_to_mask(
@@ -815,8 +991,7 @@ class CollageDialog(tk.Toplevel):
                 diam_x_rel=diam_x_rel,
                 diam_y_rel=diam_y_rel,
             )
-            action_lbl = "eingeblendet" if reveal else "ausgeblendet"
-            self.var_status.set(f"🎭 Maske auf '{lay.name}' {action_lbl} (zerstörungsfrei).")
+            self.var_status.set(f"🎭 Maske {'eingeblendet' if reveal else 'ausgeblendet'}.")
             self._sync_ui()
             return
 
@@ -861,11 +1036,11 @@ class CollageDialog(tk.Toplevel):
             diam_x_rel=diam_x_rel,
             diam_y_rel=diam_y_rel,
         )
-        self.var_status.set(f"🖌 Pinselstrich auf '{lay.name}' übernommen.")
+        self.var_status.set("🖌 Pinselstrich übernommen.")
         self._sync_ui()
 
     def _save_kdsd_dialog(self) -> None:
-        default_name = f"{self.month_label}_{self.year}.kdsd"
+        default_name = f"{self.month_label}_{self.year}.kdsd" if not self.standalone else "Studio_Projekt.kdsd"
         out = filedialog.asksaveasfilename(
             title="Studio-Datei speichern (.kdsd)",
             defaultextension=".kdsd",
@@ -876,8 +1051,8 @@ class CollageDialog(tk.Toplevel):
         if not out:
             return
         try:
-            save_kdsd(self.doc, Path(out))
-            self.var_status.set(f"💾 Studio-Datei gespeichert: {Path(out).name}")
+            save_kdsd(self.doc, Path(out), preview_size=self.doc.scaled_size(1200))
+            self.var_status.set(f"💾 Gespeichert: {Path(out).name}")
         except Exception as exc:
             messagebox.showerror("Speichern fehlgeschlagen", str(exc), parent=self)
 
@@ -894,13 +1069,14 @@ class CollageDialog(tk.Toplevel):
             doc, _prev = load_kdsd(Path(path), self.app_data_dir / "images")
             self.doc = doc
             self.selected_layer_idx = len(self.doc.layers) - 1 if self.doc.layers else None
-            self.var_status.set(f"📂 Studio-Datei geladen: {Path(path).name} ({len(doc.layers)} Ebenen)")
+            self._update_window_title()
+            self.var_status.set(f"📂 Geladen: {Path(path).name}")
             self._sync_ui()
         except Exception as exc:
             messagebox.showerror("Laden fehlgeschlagen", str(exc), parent=self)
 
     def _export_flat_dialog(self) -> None:
-        default_name = f"{self.month_label}_{self.year}.png"
+        default_name = f"{self.month_label}_{self.year}.png" if not self.standalone else "Studio_Export.png"
         out = filedialog.asksaveasfilename(
             title="Flach exportieren (PNG / JPG / WEBP / PDF)",
             defaultextension=".png",
@@ -916,8 +1092,9 @@ class CollageDialog(tk.Toplevel):
         if not out:
             return
         try:
-            export_studio_flat(self.doc, Path(out), target_width=2000, target_height=1500)
-            self.var_status.set(f"🖼 Flach exportiert: {Path(out).name}")
+            ew, eh = self.doc.scaled_size(max_side=2000)
+            export_studio_flat(self.doc, Path(out), target_width=ew, target_height=eh)
+            self.var_status.set(f"🖼 Exportiert: {Path(out).name} ({ew}×{eh})")
         except Exception as exc:
             messagebox.showerror("Export fehlgeschlagen", str(exc), parent=self)
 
@@ -947,20 +1124,22 @@ class CollageDialog(tk.Toplevel):
                 )
             )
         self.selected_layer_idx = len(self.doc.layers) - 1
-        self.var_status.set(f"🖼 {len(paths)} Foto(s) unbeschnitten im Original-Seitenverhältnis eingefügt.")
+        self.var_status.set(f"🖼 {len(paths)} Foto(s) eingefügt.")
         self._sync_ui()
 
-    def _add_empty_layer(self) -> None:
+    def _add_empty_layer(self, shape: str = "rect") -> None:
         self._push_undo()
         count = sum(1 for l in self.doc.layers if l.kind == "empty") + 1
+        is_ell = shape == "ellipse"
         self.doc.layers.append(
             Layer(
-                name=f"Leere Ebene {count}",
+                name=f"Ellipse {count}" if is_ell else f"Rechteck {count}",
                 kind="empty",
+                shape=shape,
                 x_rel=0.5,
                 y_rel=0.5,
-                width_rel=0.70,
-                height_rel=0.22,
+                width_rel=0.38 if is_ell else 0.70,
+                height_rel=0.38 if is_ell else 0.22,
                 frame_style="glass",
                 border_px=4,
                 border_color="#ffffff",
@@ -970,7 +1149,7 @@ class CollageDialog(tk.Toplevel):
             )
         )
         self.selected_layer_idx = len(self.doc.layers) - 1
-        self.var_status.set("⬜ Leere / Glas-Rahmen-Ebene hinzugefügt.")
+        self.var_status.set("◯ Ellipse hinzugefügt." if is_ell else "⬜ Rechteck/Rahmen hinzugefügt.")
         self._sync_ui()
 
     def _add_text_layer(self) -> None:
@@ -1008,7 +1187,7 @@ class CollageDialog(tk.Toplevel):
         dup.y_rel = min(0.95, lay.y_rel + 0.04)
         self.doc.layers.append(dup)
         self.selected_layer_idx = len(self.doc.layers) - 1
-        self.var_status.set(f"⧉ Ebene '{lay.name}' dupliziert.")
+        self.var_status.set(f"⧉ Dupliziert: '{lay.name}'")
         self._sync_ui()
 
     def _toggle_lock(self) -> None:
@@ -1017,7 +1196,7 @@ class CollageDialog(tk.Toplevel):
             return
         self._push_undo()
         lay.locked = not lay.locked
-        self.var_status.set(f"🔒 Ebene '{lay.name}' {'gesperrt' if lay.locked else 'entsperrt'}.")
+        self.var_status.set(f"🔒 '{lay.name}' {'gesperrt' if lay.locked else 'entsperrt'}.")
         self._sync_ui()
 
     def _toggle_visibility(self) -> None:
@@ -1103,7 +1282,7 @@ class CollageDialog(tk.Toplevel):
         def _done(box: tuple[float, float, float, float]) -> None:
             self._push_undo()
             lay.crop_box = box
-            self.var_status.set(f"✂ Zuschnitt für '{lay.name}' übernommen.")
+            self.var_status.set("✂ Zuschnitt übernommen.")
             self.canvas_view.refresh()
 
         CropDialog(self, lay.active_image_path(), lay.crop_box, _done)  # type: ignore[arg-type]
@@ -1119,7 +1298,7 @@ class CollageDialog(tk.Toplevel):
         tol = int(col_cfg.get("magic_wand_tolerance", 36))
         feather = int(col_cfg.get("magic_wand_feather", 2))
         removebg_key = str(col_cfg.get("removebg_api_key", ""))
-        self.var_status.set(f"🪄 Freistellen aktiv ({mode})…")
+        self.var_status.set(f"🪄 Freistellen ({mode})…")
 
         def worker() -> None:
             try:
@@ -1151,7 +1330,7 @@ class CollageDialog(tk.Toplevel):
         if out_file:
             self._push_undo()
             lay.processed_path = out_file
-            self.var_status.set(f"🪄 Ebene '{lay.name}' freigestellt.")
+            self.var_status.set(f"🪄 '{lay.name}' freigestellt.")
             self._sync_ui()
 
     def _reset_cutout(self) -> None:
@@ -1168,7 +1347,9 @@ class CollageDialog(tk.Toplevel):
         lay.color_filter = "none"
         lay.feather_px = 0
         lay.corner_radius = 0
-        self.var_status.set(f"↺ Ebene '{lay.name}' auf Original zurückgesetzt.")
+        lay.skew_x = 0.0
+        lay.skew_y = 0.0
+        self.var_status.set(f"↺ '{lay.name}' zurückgesetzt.")
         self._sync_ui()
 
     def _activate_canvas_tool(self, tool: str) -> None:
@@ -1176,15 +1357,15 @@ class CollageDialog(tk.Toplevel):
         if tool == "pipette_bg":
             self.toolbar.set_active_tool("pipette_bg")
             self.options_bar.set_tool_badge("🧪 Pipette (I)")
-            self.var_status.set("🧪 Pipette: Klicke auf die Arbeitsfläche für die Hintergrundfarbe.")
+            self.var_status.set("🧪 Klicke für Hintergrundfarbe.")
         elif tool == "pipette_border":
             self.toolbar.set_active_tool("pipette_bg")
             self.options_bar.set_tool_badge("🧪 Pipette (Ebene)")
-            self.var_status.set("🧪 Pipette: Klicke auf die Arbeitsfläche für Rahmen-/Textfarbe.")
+            self.var_status.set("🧪 Klicke für Ebenenfarbe.")
         elif tool == "wand":
             self.toolbar.set_active_tool("wand")
             self.options_bar.set_tool_badge("🪄 Zauberstab (W)")
-            self.var_status.set("🪄 Zauberstab: Klicke auf die Hintergrundfarbe im gewählten Foto.")
+            self.var_status.set("🪄 Klicke auf Hintergrund im Foto.")
 
     def _on_canvas_tool_click(self, tool: str, rel_x: float, rel_y: float, hex_col: str | None) -> None:
         self.toolbar.set_active_tool("select")
@@ -1196,7 +1377,7 @@ class CollageDialog(tk.Toplevel):
             if self.doc.bg_texture == "transparent":
                 self.doc.bg_texture = "none"
             self.doc.bg_image_path = None
-            self.var_status.set(f"🧪 Hintergrundfarbe: {hex_col}")
+            self.var_status.set(f"🧪 BG-Farbe: {hex_col}")
             self._sync_ui()
         elif tool == "pipette_border" and hex_col:
             lay = self._get_selected_layer()
@@ -1215,7 +1396,7 @@ class CollageDialog(tk.Toplevel):
         self._push_undo()
         apply_studio_template(self.doc, tpl_key, title_text=f"{self.month_label.upper()} {self.year}")
         self.selected_layer_idx = len(self.doc.layers) - 1 if self.doc.layers else None
-        self.var_status.set(f"✦ Studio-Vorlage '{tpl_key}' angewendet.")
+        self.var_status.set(f"✦ Vorlage '{tpl_key}' aktiv.")
         self._sync_ui()
 
     def _apply_preset(self, layout_key: str) -> None:
@@ -1231,7 +1412,7 @@ class CollageDialog(tk.Toplevel):
         self.doc.bg_texture = "transparent"
         self.doc.bg_image_path = None
         self.right_dock.var_tex_display.set("transparent | Transparent (Schachbrett / Leer)")
-        self.var_status.set("🏁 Transparenter Hintergrund aktiv (verlustfreies RGBA-PNG).")
+        self.var_status.set("🏁 Transparenter Hintergrund aktiv.")
         self.canvas_view.refresh()
 
     def _on_texture_change(self, tex_key: str) -> None:
@@ -1327,14 +1508,15 @@ class CollageDialog(tk.Toplevel):
                 self._open_settings("ai")
             return
 
-        req = ImageRequest(prompt=prompt or "soft watercolor background, no text", width=1280, height=960)
+        req_w, req_h = self.doc.scaled_size(max_side=1280)
+        req = ImageRequest(prompt=prompt or "soft watercolor background, no text", width=req_w, height=req_h)
         self.right_dock.set_ai_busy(True)
-        self.var_status.set(f"Generiere KI-Hintergrund via {cfg['name']}…")
+        self.var_status.set(f"Generiere KI-BG ({req_w}×{req_h})…")
 
         def worker() -> None:
             try:
                 res = provider.generate(req)
-                out = self.app_data_dir / "images" / f"collage_bg_{self.year}_{self.month:02d}.jpg"
+                out = self.app_data_dir / "images" / f"collage_bg_{self.year}_{self.month:02d}_{uuid.uuid4().hex[:4]}.jpg"
                 out.write_bytes(res.image_bytes)
                 self.after(0, lambda: self._on_bg_done(out, None))
             except Exception as exc:
@@ -1346,7 +1528,7 @@ class CollageDialog(tk.Toplevel):
     def _on_bg_done(self, path: Path | None, error: str | None) -> None:
         self.right_dock.set_ai_busy(False)
         if error:
-            self.var_status.set("KI-Hintergrund fehlgeschlagen.")
+            self.var_status.set("KI-BG fehlgeschlagen.")
             messagebox.showerror("KI-Fehler", error, parent=self)
             return
         if path:
@@ -1373,23 +1555,27 @@ class CollageDialog(tk.Toplevel):
                 )
                 self.doc.layers.insert(0, bg_layer)
                 self.selected_layer_idx = 0
-            self.var_status.set("✦ KI-Hintergrund als bearbeitbare Ebene 'KI-Hintergrund' angelegt!")
+            self.var_status.set("✦ KI-BG als bearbeitbare Ebene angelegt!")
             self._sync_ui()
 
     def _apply_collage(self) -> None:
         if not self.doc.layers:
             messagebox.showwarning("Keine Ebenen", "Bitte zuerst mindestens eine Ebene hinzufügen.", parent=self)
             return
+        if self.standalone or self.on_apply is None:
+            self._export_flat_dialog()
+            return
         try:
             self.project_store.save(self.year, self.month, self.doc, side=self.side)
             side_tag = "_back" if self.side == "back" else ""
+            ew, eh = self.doc.scaled_size(max_side=2000)
             is_trans = (self.doc.bg_transparent or self.doc.bg_texture == "transparent") and not self.doc.bg_image_path
             if is_trans:
-                png_bytes = LayerEngine.render_png_bytes(self.doc, target_width=2000, target_height=1500)
+                png_bytes = LayerEngine.render_png_bytes(self.doc, target_width=ew, target_height=eh)
                 out = self.app_data_dir / "images" / f"collage_{self.year}_{self.month:02d}{side_tag}.png"
                 out.write_bytes(png_bytes)
             else:
-                jpg_bytes = LayerEngine.render_jpeg_bytes(self.doc, target_width=2000, target_height=1500)
+                jpg_bytes = LayerEngine.render_jpeg_bytes(self.doc, target_width=ew, target_height=eh)
                 out = self.app_data_dir / "images" / f"collage_{self.year}_{self.month:02d}{side_tag}.jpg"
                 out.write_bytes(jpg_bytes)
             self.on_apply(out)

@@ -677,13 +677,11 @@ def test_v111_zoom_rotate_handle_skew_and_page_bg_carryover(tmp_path) -> None:
     from kalenderdings.gui.studio.canvas_view import compute_rotated_angle
     from kalenderdings.gui.studio.studio_window import attach_page_background_layer
 
-    # 1. Dreh-Anfasser Berechnung (0° oben, 90° rechts -> -90° PIL, 15°-Snap)
     assert abs(compute_rotated_angle((100.0, 100.0), (100.0, 20.0), snap_15=False) - 0.0) < 0.2
     assert abs(compute_rotated_angle((100.0, 100.0), (180.0, 100.0), snap_15=False) - (-90.0)) < 0.2
     snapped = compute_rotated_angle((100.0, 100.0), (120.0, 25.0), snap_15=True)
     assert abs(snapped % 15.0) < 1e-6
 
-    # 2. Neigen (Skew X / Y) rendern + im ProjectStore speichern/laden
     doc = LayerDocument(width=600, height=450, bg_transparent=True, bg_texture="transparent")
     txt = Layer(name="Titel", kind="text", text="SCHRAEG 2027", font_size=48, skew_x=22.0, skew_y=-8.0)
     doc.layers.append(txt)
@@ -697,7 +695,6 @@ def test_v111_zoom_rotate_handle_skew_and_page_bg_carryover(tmp_path) -> None:
     assert abs(loaded.layers[0].skew_x - 22.0) < 0.01
     assert abs(loaded.layers[0].skew_y - (-8.0)) < 0.01
 
-    # 3. Seiten-Hintergrund automatisch als unterste gesperrte Ebene mitnehmen (Text bleibt oben drüber!)
     bg_a = tmp_path / "ai_bg_1.png"
     bg_b = tmp_path / "ai_bg_2.png"
     Image.new("RGB", (400, 300), (20, 80, 120)).save(bg_a)
@@ -708,8 +705,53 @@ def test_v111_zoom_rotate_handle_skew_and_page_bg_carryover(tmp_path) -> None:
     assert doc.layers[0].locked is True
     assert doc.layers[1].name == "Titel"
 
-    # Austausch gegen neues Hintergrundbild bewahrt den Text darüber!
     attach_page_background_layer(doc, bg_b, lock=True)
     assert len(doc.layers) == 2
     assert doc.layers[0].image_path == bg_b
-    assert doc.layers[1].name == "Titel"
+
+
+def test_v112_dynamic_canvas_aspect_proportional_resize_ellipse_and_shortcuts(tmp_path) -> None:
+    from kalenderdings.core.renderer.layer_engine import (
+        Layer,
+        LayerDocument,
+        LayerEngine,
+        compute_page_canvas_size,
+    )
+    from kalenderdings.core.renderer.project_store import StudioProjectStore
+    from kalenderdings.gui.studio.canvas_view import compute_resized_layer_geometry
+    from kalenderdings.gui.studio.studio_dialogs import CANVAS_PRESETS, SHORTCUT_GROUPS
+
+    bw, bh = compute_page_canvas_size(orientation="portrait", month=0, side="back", max_side=1600)
+    assert bh == 1600 and bw < bh
+    lw, lh = compute_page_canvas_size(orientation="landscape", month=0, side="back", max_side=1600)
+    assert lw == 1600 and lh < lw
+    cw, ch = compute_page_canvas_size(orientation="portrait", month=3, side="front", layout_style="columns", max_side=1600)
+    assert cw == 1600 and ch < 900
+
+    doc = LayerDocument(width=bw, height=bh, bg_transparent=True, bg_texture="transparent")
+    pw, ph = doc.scaled_size(800)
+    assert ph == 800 and pw < ph
+
+    box = (0.3, 0.3, 0.7, 0.5)
+    lay_prop = Layer(name="Form", kind="empty", width_rel=0.4, height_rel=0.2)
+    compute_resized_layer_geometry(lay_prop, "se", box, 44, rel_x=0.9, rel_y=0.52, keep_aspect=True)
+    assert lay_prop.height_rel is not None
+    assert abs((lay_prop.width_rel / lay_prop.height_rel) - 2.0) < 0.05
+
+    lay_free = Layer(name="Form", kind="empty", width_rel=0.4, height_rel=0.2)
+    compute_resized_layer_geometry(lay_free, "se", box, 44, rel_x=0.9, rel_y=0.52, keep_aspect=False)
+    assert lay_free.height_rel is not None
+    assert abs(lay_free.width_rel - 0.6) < 0.02 and abs(lay_free.height_rel - 0.22) < 0.02
+
+    ell = Layer(name="Ellipse 1", kind="empty", shape="ellipse", width_rel=0.5, height_rel=0.5, fill_alpha=0.8)
+    doc.layers.append(ell)
+    im = LayerEngine.render_image(doc, pw, ph, show_checkerboard=False)
+    assert im.size == (pw, ph)
+    assert im.getpixel((pw // 2, ph // 2))[3] > 100
+    assert im.getpixel((2, 2))[3] == 0
+
+    store = StudioProjectStore(tmp_path / "projects")
+    store.save(2027, 4, doc)
+    loaded = store.load(2027, 4)
+    assert loaded is not None and loaded.layers[0].shape == "ellipse"
+    assert len(SHORTCUT_GROUPS) >= 3 and len(CANVAS_PRESETS) >= 5

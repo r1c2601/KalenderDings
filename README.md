@@ -1,11 +1,18 @@
-# KalenderDings v1.1.1
+# KalenderDings v1.1.2
 
 Desktop-Kalendergenerator für **A4 bis A0** im ultrachicken Darkmode – mit eigenem **Flieger-Tauben-Logo (`kalenderdings.ico` + `kalenderpiep.png`)**, 3-Sekunden-Splashscreen, voll maximier- & ablegbarem **Photoshop-Studio**, Transparenz-/Frame-Effekten, Studio-Vorlagen und 14-Seiten-PDF.
 
+## Neu in v1.1.2 (Exaktes Kalender-Format, Freies Studio, Adobe-Shortcuts & Gruppierte Toolbar)
+- **Automatisches Kalender-Seitenformat im Studio:** Öffnest du das Studio aus dem Hauptfenster, startet die Arbeitsfläche exakt im Seitenverhältnis des jeweiligen Bildfelds (z. B. DIN Hochkant bei A2/A3-Rückseiten, 65 % beim Deckblatt, 47 % beim Monats-Grid, 30 % beim Spaltenkalender) – inkl. dynamischer Vorschau & Export ohne Beschnitt.
+- **Hoch/Quer & Freies Studio:** Neuer **`⇄ H/Q`**-Button oben, **`📁 Datei ▾ → ✨ Neue freie Arbeitsfläche…`** (Presets & eigene Pixelmaße) sowie **`🎨 Freies Studio`** im Hauptfenster zum freien Bilderbasteln ohne Kalender-Bindung.
+- **Adobe-Shortcuts & `⌨ Shortcuts`-Popup:** `Strg+T` (Frei transformieren, `Enter`=OK, `Esc`=Abbrechen), `Strg+J` (Duplizieren), `Strg+D` (Auswahl aufheben), `Strg+0/1/+/-` (Zoom), `Strg+Shift+Z` (Redo), `X` (Masken-Modus tauschen) – komplett nachschlagbar über den neuen **`⌨ Shortcuts`**-Button unten links.
+- **Proportionales Skalieren & Gruppierte Toolbar:** Ecken skalieren standardmäßig proportional (`Shift` + Ecke = frei verformen); linke Werkzeugleiste kompakt gruppiert (`Ausw.▾`, `Freist.▾`, `Form▾` inkl. Rechteck & Kreis/Ellipse).
+- **Smart Guides, Mini-HUD & Rechtsklick-Menü:** Sichtbare Mittelachsen beim Einrasten, Live-Winkel/Pixel-Badge am Cursor, Rechtsklick-Kontextmenü direkt auf der Arbeitsfläche und kompakte Fußleiste.
+
 ## Neu in v1.1.1 (Word-Zoom, Dreh-Anfasser + Neigen & Seitenbild-Mitnahme)
-- **Word-Stil Zoom-Schieberegler am unteren Rand:** Stufenloses Zoomen von **25 % bis 300 %** (plus `−`/`+`, `Einp.` und `Strg`+Mausrad) mit automatischen **Scrollbalken** und **Leertaste + Mausziehen** zum Verschieben der gezoomten Arbeitsfläche.
-- **Direktes Drehen & Neigen (Skew):** Runder **Dreh-Knopf** direkt über der oberen Mitte jedes ausgewählten Elements (`Shift` rastet in 15°-Schritten ein) sowie **Neigen X / Y (°)** (`-45°` bis `+45°`) im Tab `Ebene` – komplett in `.kdsd` speicherbar.
-- **Automatische Hintergrund-Mitnahme aus dem Kalender-Designer:** Liegt auf einem Monat bereits ein Foto oder KI-Hintergrund, nimmt das Studio ihn automatisch als unterste gesperrte Ebene (`Seiten-Hintergrund`) mit; bei einem neu erzeugten Seitenbild fragt das Studio nach, ob es als neue Hintergrund-Ebene unter deine bestehenden Texte gelegt werden soll.
+- **Word-Stil Zoom-Schieberegler am unteren Rand (25 % – 300 %)** mit automatischen Scrollbalken und Leertaste+Ziehen (Pan).
+- **Runder Dreh-Anfasser** (`Shift` = 15°-Raster) + **Neigen X / Y (°)** (`-45°` bis `+45°`).
+- **Automatische Hintergrund-Mitnahme** aus dem Kalender-Designer als gesperrte unterste Ebene (`Seiten-Hintergrund`).
 
 ## Neu in v1.1.0 (KI-Updates, KI-BG als Ebene & Photoshop2go Paket B Teil 1)
 - **Aktualisierte KI-Anbieter & sichere Header-Auth:** Pollinations.ai bleibt kostenloser Standard; Google Gemini / Imagen nutzt jetzt standardmäßig `imagen-4.0-fast-generate-001` (inkl. automatischer Migration alter Einstellungen), unterstützt zusätzlich native `gemini-*`-Bildmodelle über `:generateContent` und sendet den API-Key sicher im HTTP-Header (`x-goog-api-key`) statt in der URL.

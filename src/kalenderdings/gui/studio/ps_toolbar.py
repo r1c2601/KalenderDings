@@ -43,25 +43,18 @@ class _ToolTip:
 
 
 class PSToolbar(tk.Frame):
-    """Kompakte vertikale Photoshop-Toolbar links (66px) mit kleineren, beschrifteten Tasten & Farbfeldern."""
+    """Kompakte, sinnvoll gruppierte Photoshop-Toolbar links (68px) mit Aufklapp-Gruppen & Farbfeldern."""
 
-    TOOLS: list[tuple[str, str, str, str]] = [
-        ("select", "↖", "Schieben", "Verschieben / Auswählen (V) • Strg = Fein • Alt = kein Snap • Klick ins Leere = Abwählen"),
-        ("select_rect", "▭", "Rechteck", "Rechteck-Auswahl (M) • Entf = Ausblenden • Nur Ausw. = Freistellen"),
-        ("select_ellipse", "◯", "Ellipse", "Ellipsen-Auswahl (U) • Entf = Ausblenden • Nur Ausw. = Freistellen"),
-        ("select_lasso", "〰", "Lasso", "Freihand-Lasso-Auswahl (L)"),
-        ("add_photo", "🖼", "Foto", "Fotos platzieren / hinzufügen (O)"),
-        ("add_empty", "⬜", "Leere", "Leere / Rahmen-Ebene hinzufügen (N)"),
-        ("brush", "🖌", "Pinsel", "Pinsel – Malen oder Maske ein-/ausblenden (B)"),
-        ("eraser", "🧽", "Radier", "Radiergummi – Zerstörungsfrei auf Maske ausblenden (E)"),
-        ("clone", "🩹", "Stempel", "Kopierstempel (S) • Alt+Klick = Quelle setzen • Ziehen = Stempeln"),
-        ("crop", "✂", "Schnitt", "Foto zuschneiden (C)"),
-        ("wand", "🪄", "Stab", "Zauberstab-Freistellen – Klick ins Bild (W)"),
-        ("auto_cutout", "✨", "Auto", "Auto-Freistellen (A)"),
-        ("text", "T", "Text", "Text-Ebene hinzufügen (T)"),
-        ("pipette_bg", "🧪", "Pipette", "Pipette – Farbe aufnehmen (I)"),
-        ("reset_cutout", "↺", "Reset", "Aktive Ebene auf Original zurücksetzen"),
-    ]
+    # Mappt Unterwerkzeuge auf ihren Gruppen-Button für das aktive Highlight
+    GROUP_MAP: dict[str, str] = {
+        "select_rect": "group_select",
+        "select_ellipse": "group_select",
+        "select_lasso": "group_select",
+        "wand": "group_cutout",
+        "auto_cutout": "group_cutout",
+        "add_empty": "group_shapes",
+        "add_ellipse_shape": "group_shapes",
+    }
 
     def __init__(
         self,
@@ -72,69 +65,91 @@ class PSToolbar(tk.Frame):
     ) -> None:
         super().__init__(
             parent,
-            width=66,
+            width=68,
             bg=PALETTE["bg_sidebar"],
             highlightbackground=PALETTE["border"],
             highlightthickness=1,
         )
         self.pack_propagate(False)
         self.on_tool_action = on_tool_action
-        self.buttons: dict[str, tk.Button] = {}
+        self.buttons: dict[str, tk.Widget] = {}
         self.active_tool = "select"
 
         tk.Label(self, text="•••", bg=PALETTE["bg_sidebar"], fg=PALETTE["fg_muted"], font=("Segoe UI", 6)).pack(
             pady=(3, 2)
         )
 
-        for key, icon, short_lbl, tip in self.TOOLS:
-            btn = tk.Button(
-                self,
-                text=f"{icon}\n{short_lbl}",
-                font=("Segoe UI", 8),
-                bg=PALETTE["bg_sidebar"],
-                fg=PALETTE["fg_primary"],
-                activebackground=PALETTE["bg_hover"],
-                activeforeground=PALETTE["teal_bright"],
-                relief=tk.FLAT,
-                bd=0,
-                pady=1,
-                cursor="hand2",
-                command=lambda k=key: self.on_tool_action(k),
-            )
-            btn.pack(pady=1, padx=4, fill=tk.X)
-            _ToolTip(btn, tip)
-            self.buttons[key] = btn
+        # --- Gruppe 1: Auswahl & Schieben ---
+        self._add_btn("select", "↖", "Schieben", "Verschieben / Auswählen (V)")
+        self._add_group_btn(
+            "group_select",
+            "▭",
+            "Ausw.▾",
+            "Auswahlwerkzeuge: Rechteck (M), Ellipse, Lasso (L)",
+            [
+                ("▭  Rechteck-Auswahl (M)", "select_rect"),
+                ("◯  Ellipsen-Auswahl", "select_ellipse"),
+                ("〰  Freihand-Lasso (L)", "select_lasso"),
+            ],
+        )
+        self._add_group_btn(
+            "group_cutout",
+            "🪄",
+            "Freist.▾",
+            "Freistellen: Zauberstab-Klick (W) oder Auto-Freistellen",
+            [
+                ("🪄  Zauberstab-Klick (W)", "wand"),
+                ("✨  Auto-Freistellen", "auto_cutout"),
+            ],
+        )
+
+        self._add_sep()
+
+        # --- Gruppe 2: Retusche & Malen ---
+        self._add_btn("brush", "🖌", "Pinsel", "Pinsel – Malen oder Maske (B)")
+        self._add_btn("eraser", "🧽", "Radier", "Radiergummi – Zerstörungsfrei auf Maske (E)")
+        self._add_btn("clone", "🩹", "Stempel", "Kopierstempel (S) • Alt+Klick = Quelle")
+
+        self._add_sep()
+
+        # --- Gruppe 3: Inhalte & Formen ---
+        self._add_btn("add_photo", "🖼", "Foto", "Fotos unbeschnitten einfügen (O)")
+        self._add_group_btn(
+            "group_shapes",
+            "⬜",
+            "Form▾",
+            "Formen-Ebene hinzufügen (N): Rechteck/Rahmen oder Kreis/Ellipse",
+            [
+                ("⬜  Rechteck / Rahmen (N)", "add_empty"),
+                ("◯  Kreis / Ellipse", "add_ellipse_shape"),
+            ],
+        )
+        self._add_btn("text", "T", "Text", "Text-Ebene hinzufügen (T)")
+        self._add_btn("crop", "✂", "Schnitt", "Foto zuschneiden (C)")
+
+        self._add_sep()
+
+        # --- Gruppe 4: Farbe & Reset ---
+        self._add_btn("pipette_bg", "🧪", "Pipette", "Pipette – Farbe aufnehmen (I)")
+        self._add_btn("reset_cutout", "↺", "Reset", "Aktive Ebene auf Original zurücksetzen")
 
         spacer = tk.Frame(self, bg=PALETTE["bg_sidebar"])
         spacer.pack(fill=tk.BOTH, expand=True)
 
-        ttk.Separator(self, orient=tk.HORIZONTAL).pack(fill=tk.X, padx=6, pady=5)
-
+        ttk.Separator(self, orient=tk.HORIZONTAL).pack(fill=tk.X, padx=6, pady=4)
         swatch_box = tk.Frame(self, bg=PALETTE["bg_sidebar"], width=44, height=44)
         swatch_box.pack(pady=(2, 8))
         swatch_box.pack_propagate(False)
 
         self.bg_swatch = tk.Canvas(
-            swatch_box,
-            width=22,
-            height=22,
-            bg="#161e2a",
-            highlightthickness=1,
-            highlightbackground="#94a3b8",
-            cursor="hand2",
+            swatch_box, width=22, height=22, bg="#161e2a", highlightthickness=1, highlightbackground="#94a3b8", cursor="hand2"
         )
         self.bg_swatch.place(x=18, y=18)
         self.bg_swatch.bind("<Button-1>", lambda _e: on_pick_bg_color())
         _ToolTip(self.bg_swatch, "Hintergrundfarbe wählen")
 
         self.fg_swatch = tk.Canvas(
-            swatch_box,
-            width=22,
-            height=22,
-            bg="#ffffff",
-            highlightthickness=1,
-            highlightbackground="#00d2b4",
-            cursor="hand2",
+            swatch_box, width=22, height=22, bg="#ffffff", highlightthickness=1, highlightbackground="#00d2b4", cursor="hand2"
         )
         self.fg_swatch.place(x=4, y=4)
         self.fg_swatch.bind("<Button-1>", lambda _e: on_pick_fg_color())
@@ -142,10 +157,64 @@ class PSToolbar(tk.Frame):
 
         self.set_active_tool("select")
 
+    def _add_sep(self) -> None:
+        ttk.Separator(self, orient=tk.HORIZONTAL).pack(fill=tk.X, padx=8, pady=3)
+
+    def _add_btn(self, key: str, icon: str, short_lbl: str, tip: str) -> None:
+        btn = tk.Button(
+            self,
+            text=f"{icon}\n{short_lbl}",
+            font=("Segoe UI", 8),
+            bg=PALETTE["bg_sidebar"],
+            fg=PALETTE["fg_primary"],
+            activebackground=PALETTE["bg_hover"],
+            activeforeground=PALETTE["teal_bright"],
+            relief=tk.FLAT,
+            bd=0,
+            pady=2,
+            cursor="hand2",
+            command=lambda k=key: self.on_tool_action(k),
+        )
+        btn.pack(pady=1, padx=4, fill=tk.X)
+        _ToolTip(btn, tip)
+        self.buttons[key] = btn
+
+    def _add_group_btn(
+        self, key: str, icon: str, short_lbl: str, tip: str, items: list[tuple[str, str]]
+    ) -> None:
+        mb = tk.Menubutton(
+            self,
+            text=f"{icon}\n{short_lbl}",
+            font=("Segoe UI", 8),
+            bg=PALETTE["bg_sidebar"],
+            fg=PALETTE["fg_primary"],
+            activebackground=PALETTE["bg_hover"],
+            activeforeground=PALETTE["teal_bright"],
+            relief=tk.FLAT,
+            bd=0,
+            pady=2,
+            cursor="hand2",
+        )
+        menu = tk.Menu(
+            mb,
+            tearoff=False,
+            bg=PALETTE["bg_card"],
+            fg=PALETTE["fg_primary"],
+            activebackground=PALETTE["teal"],
+            activeforeground="#061316",
+        )
+        for label, action_key in items:
+            menu.add_command(label=label, command=lambda ak=action_key: self.on_tool_action(ak))
+        mb.configure(menu=menu)
+        mb.pack(pady=1, padx=4, fill=tk.X)
+        _ToolTip(mb, tip)
+        self.buttons[key] = mb
+
     def set_active_tool(self, tool_key: str) -> None:
         self.active_tool = tool_key
+        highlight_key = self.GROUP_MAP.get(tool_key, tool_key)
         for k, btn in self.buttons.items():
-            if k == tool_key:
+            if k == highlight_key:
                 btn.configure(bg="#143336", fg=PALETTE["teal_bright"])
             else:
                 btn.configure(bg=PALETTE["bg_sidebar"], fg=PALETTE["fg_primary"])

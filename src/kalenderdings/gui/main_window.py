@@ -31,7 +31,7 @@ from kalenderdings.core.models import (
     PaperFormat,
 )
 from kalenderdings.core.paths import seed_initial_data
-from kalenderdings.core.renderer.layer_engine import LayerEngine
+from kalenderdings.core.renderer.layer_engine import LayerEngine, compute_page_canvas_size
 from kalenderdings.core.renderer.package_io import load_kdgd, load_kdsd, save_kdgd
 from kalenderdings.core.renderer.pdf_engine import MONTH_SHORT_DE, PDFCalendarRenderer
 from kalenderdings.core.renderer.project_store import StudioProjectStore
@@ -432,9 +432,14 @@ class KalenderDingsApp(tk.Tk):
 
         ttk.Button(
             lf_col,
-            text="⊞  Collage & Ebenen-Studio öffnen…",
+            text="⊞  Studio für diese Seite öffnen…",
             style="Coral.TButton",
             command=self._open_collage_dialog,
+        ).pack(fill=tk.X, pady=(0, 5))
+        ttk.Button(
+            lf_col,
+            text="🎨 Freies Studio (eigenes Projekt)…",
+            command=self._open_free_studio_dialog,
         ).pack(fill=tk.X, pady=(0, 8))
 
         row_pic = ttk.Frame(lf_col, style="Card.TFrame")
@@ -1162,6 +1167,14 @@ class KalenderDingsApp(tk.Tk):
             self._refresh_preview()
 
         existing_img = self.back_images.get(month) if side == "back" else self.month_images.get(month)
+        tpl = self._current_template()
+        c_size = compute_page_canvas_size(
+            orientation=tpl.orientation.value,
+            month=month,
+            side=side,
+            layout_style=tpl.layout_style,
+            max_side=1600,
+        )
         CollageDialog(
             self,
             app_data_dir=self.app_data_dir,
@@ -1173,6 +1186,24 @@ class KalenderDingsApp(tk.Tk):
             on_settings_changed=self._reload_providers,
             side=side,
             existing_page_image=existing_img,
+            canvas_size=c_size,
+            standalone=False,
+        )
+
+    def _open_free_studio_dialog(self) -> None:
+        CollageDialog(
+            self,
+            app_data_dir=self.app_data_dir,
+            settings_store=self.settings_store,
+            month_label="Frei",
+            year=self.var_year.get(),
+            month=0,
+            on_apply=None,
+            on_settings_changed=self._reload_providers,
+            side="front",
+            existing_page_image=None,
+            canvas_size=(1600, 1200),
+            standalone=True,
         )
 
     def _clear_month_image(self) -> None:

@@ -67,6 +67,7 @@ class Layer:
     border_px: int = 8
     border_color: str = "#ffffff"
     frame_style: str = "solid"  # none | solid | double | glass | polaroid
+    shape: str = "rect"  # "rect" | "ellipse"
     corner_radius: int = 0
     feather_px: int = 0
     fill_color: str = "#14b8a6"
@@ -113,6 +114,45 @@ class LayerDocument:
     bg_image_path: Path | None = None
     layers: list[Layer] = field(default_factory=list)
 
+    def scaled_size(self, max_side: int = 800) -> tuple[int, int]:
+        """Berechnet proportionale Pixelmaße (z. B. für Vorschau oder Export) mit gegebener längster Kante."""
+        w = max(64, int(self.width))
+        h = max(64, int(self.height))
+        if w >= h:
+            return (max_side, max(64, int(round(max_side * h / float(w)))))
+        return (max(64, int(round(max_side * w / float(h)))), max_side)
+
+
+def compute_page_canvas_size(
+    orientation: str = "portrait",
+    month: int = 1,
+    side: str = "front",
+    layout_style: str = "grid",
+    max_side: int = 1600,
+) -> tuple[int, int]:
+    """Berechnet die exakt zum Kalenderblatt (DIN A4–A0) passende Studio-Arbeitsfläche."""
+    # DIN-Verhältnis 1 : sqrt(2)
+    if orientation == "landscape":
+        page_w, page_h = 1.4142, 1.0
+    else:
+        page_w, page_h = 1.0, 1.4142
+
+    content_w = page_w * 0.88
+    content_h = page_h * 0.86
+
+    if side == "back":
+        box_w, box_h = content_w, content_h
+    elif month == 0:
+        box_w, box_h = content_w, content_h * 0.65
+    elif layout_style == "columns":
+        box_w, box_h = content_w, content_h * 0.30
+    else:
+        box_w, box_h = content_w, content_h * 0.47
+
+    if box_w >= box_h:
+        return (max_side, max(240, int(round(max_side * (box_h / box_w)))))
+    return (max(240, int(round(max_side * (box_w / box_h)))), max_side)
+
 
 def _hex_to_rgb(color: str) -> tuple[int, int, int]:
     c = color.strip().lstrip("#")
@@ -143,9 +183,6 @@ def _apply_skew(card: Image.Image, skew_x_deg: float, skew_y_deg: float) -> Imag
     kx = math.tan(math.radians(sx))
     ky = math.tan(math.radians(sy))
 
-    # Vorwärts-Transformation um das Zentrum (cx, cy):
-    # x' = x + kx * (y - cy), y' = y + ky * (x - cx)
-    # Neue Bounding-Box aus den 4 Ecken bestimmen
     cx, cy = w / 2.0, h / 2.0
     corners = [(0.0, 0.0), (float(w), 0.0), (float(w), float(h)), (0.0, float(h))]
     t_corners = [
@@ -160,8 +197,6 @@ def _apply_skew(card: Image.Image, skew_x_deg: float, skew_y_deg: float) -> Imag
     nh = max(4, int(math.ceil(max_y - min_y)))
     ncx, ncy = nw / 2.0, nh / 2.0
 
-    # Inverse Matrix für Pillow AFFINE: (x_src, y_src) aus (x_dst, y_dst)
-    # [1, kx; ky, 1]^-1 = 1/det * [1, -kx; -ky, 1]
     det = 1.0 - kx * ky
     if abs(det) < 1e-4:
         return cur
@@ -493,7 +528,32 @@ class LayerEngine:
             fill_a = max(0, min(255, int(layer.fill_alpha * 255)))
             border_rgb = _hex_to_rgb(layer.border_color)
 
-            if layer.frame_style == "glass":
+            if layer.shape == "ellipse":
+                if layer.frame_style == "glass":
+                    draw.ellipse(
+                        [0, 0, tw - 1, th - 1],
+                        fill=(*fill_rgb, max(40, fill_a)),
+                        outline=(255, 255, 255, 165),
+                        width=max(2, border),
+                    )
+                elif layer.frame_style == "double":
+                    if fill_a > 0:
+                        draw.ellipse([0, 0, tw - 1, th - 1], fill=(*fill_rgb, fill_a))
+                    bw = max(2, border)
+                    draw.ellipse([0, 0, tw - 1, th - 1], outline=(*border_rgb, 240), width=bw)
+                    ins = bw + max(4, int(8 * scale))
+                    if tw > 2 * ins + 4 and th > 2 * ins + 4:
+                        draw.ellipse(
+                            [ins, ins, tw - 1 - ins, th - 1 - ins],
+                            outline=(*border_rgb, 180),
+                            width=max(1, bw // 2),
+                        )
+                else:
+                    if fill_a > 0:
+                        draw.ellipse([0, 0, tw - 1, th - 1], fill=(*fill_rgb, fill_a))
+                    if border > 0 and layer.frame_style != "none":
+                        draw.ellipse([0, 0, tw - 1, th - 1], outline=(*border_rgb, 235), width=border)
+            elif layer.frame_style == "glass":
                 draw.rounded_rectangle(
                     [0, 0, tw - 1, th - 1],
                     radius=max(rad, int(14 * scale)),

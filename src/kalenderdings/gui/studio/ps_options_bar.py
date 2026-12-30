@@ -10,7 +10,7 @@ from kalenderdings.gui.theme import PALETTE
 
 
 class PSOptionsBar(tk.Frame):
-    """Horizontale Photoshop-Optionsleiste oben: Datei (.kdsd/Export), Werkzeug, Ø, Auswahl-Aktionen, Vorlagen, Zoom, Undo/Redo, F11, ⚙."""
+    """Horizontale Photoshop-Optionsleiste oben: Datei (.kdsd/Neu/Export), ⇄ Hoch/Quer, Werkzeug, Ø, Auswahl, Vorlagen, Undo/Redo."""
 
     def __init__(
         self,
@@ -30,6 +30,8 @@ class PSOptionsBar(tk.Frame):
         on_selection_keep: Callable[[], None] | None = None,
         on_selection_hide: Callable[[], None] | None = None,
         on_selection_clear: Callable[[], None] | None = None,
+        on_new_canvas: Callable[[], None] | None = None,
+        on_swap_orientation: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(
             parent,
@@ -72,12 +74,20 @@ class PSOptionsBar(tk.Frame):
             activebackground=PALETTE["teal"],
             activeforeground="#061316",
         )
+        if on_new_canvas:
+            file_menu.add_command(label="✨ Neue freie Arbeitsfläche…", command=on_new_canvas)
+            file_menu.add_separator()
         file_menu.add_command(label="💾 Als Studio-Datei speichern (.kdsd)…", command=on_save_kdsd)
         file_menu.add_command(label="📂 Studio-Datei öffnen (.kdsd)…", command=on_load_kdsd)
         file_menu.add_separator()
         file_menu.add_command(label="🖼 Flach exportieren (.png / .jpg / .webp / .pdf)…", command=on_export_flat)
         file_mb.configure(menu=file_menu)
-        file_mb.pack(side=tk.LEFT, padx=(0, 5))
+        file_mb.pack(side=tk.LEFT, padx=(0, 4))
+
+        if on_swap_orientation:
+            ttk.Button(
+                self, text="⇄ H/Q", width=6, style="Mini.TButton", command=on_swap_orientation
+            ).pack(side=tk.LEFT, padx=(0, 5))
 
         tk.Label(
             self,
@@ -115,34 +125,24 @@ class PSOptionsBar(tk.Frame):
             )
         if on_selection_clear:
             ttk.Button(self, text="✕", width=2, style="Mini.TButton", command=on_selection_clear).pack(
-                side=tk.LEFT, padx=(0, 6)
+                side=tk.LEFT, padx=(0, 5)
             )
 
         tpl_labels = [f"{k} | {v}" for k, v in STUDIO_TEMPLATES.items()]
         self.var_tpl_display = tk.StringVar(value=tpl_labels[0])
         ttk.Combobox(
-            self, textvariable=self.var_tpl_display, values=tpl_labels, state="readonly", width=15
+            self, textvariable=self.var_tpl_display, values=tpl_labels, state="readonly", width=13
         ).pack(side=tk.LEFT, padx=(0, 2))
         ttk.Button(self, text="Start", style="Coral.TButton", command=self._emit_template).pack(
-            side=tk.LEFT, padx=(0, 5)
+            side=tk.LEFT, padx=(0, 4)
         )
 
         lay_labels = [f"{k} | {v}" for k, v in COLLAGE_LAYOUTS.items()]
         self.var_layout_display = tk.StringVar(value=lay_labels[0])
         ttk.Combobox(
-            self, textvariable=self.var_layout_display, values=lay_labels, state="readonly", width=11
+            self, textvariable=self.var_layout_display, values=lay_labels, state="readonly", width=10
         ).pack(side=tk.LEFT, padx=(0, 2))
-        ttk.Button(self, text="OK", width=3, command=self._emit_layout).pack(side=tk.LEFT, padx=(0, 5))
-
-        cmb_z = ttk.Combobox(
-            self,
-            textvariable=self.var_zoom,
-            values=["Einpassen", "50%", "75%", "100%", "150%"],
-            state="readonly",
-            width=8,
-        )
-        cmb_z.pack(side=tk.LEFT, padx=(0, 4))
-        cmb_z.bind("<<ComboboxSelected>>", lambda _e: self.on_zoom_change(self.var_zoom.get()))
+        ttk.Button(self, text="OK", width=3, command=self._emit_layout).pack(side=tk.LEFT, padx=(0, 4))
 
         ttk.Checkbutton(
             self, text="Raster", variable=self.var_grid, command=lambda: self.on_grid_toggle(self.var_grid.get())

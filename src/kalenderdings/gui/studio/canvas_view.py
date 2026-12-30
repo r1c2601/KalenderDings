@@ -31,15 +31,12 @@ def compute_rotated_angle(
     mouse_px: tuple[float, float],
     snap_15: bool = False,
 ) -> float:
-    """Berechnet den PIL-Drehwinkel (Grad, CCW, 0° = oben) beim Ziehen am runden Dreh-Anfasser."""
     dx = mouse_px[0] - center_px[0]
     dy = mouse_px[1] - center_px[1]
     if math.hypot(dx, dy) < 2.0:
         return 0.0
-    # Maus oben (dx=0, dy<0) -> 0°. Rechts ziehen (dx>0) -> im Uhrzeigersinn -> negativer PIL-Winkel.
     cw_deg = math.degrees(math.atan2(dx, -dy))
     pil_deg = -cw_deg
-    # Auf [-180, 180] normalisieren
     while pil_deg > 180.0:
         pil_deg -= 360.0
     while pil_deg < -180.0:
@@ -56,11 +53,17 @@ def compute_resized_layer_geometry(
     start_font_size: int,
     rel_x: float,
     rel_y: float,
+    keep_aspect: bool = True,
 ) -> None:
+    """Skaliert eine Ebene über 8 Anfasser. Ecken skalieren standardmäßig proportional (Shift = frei)."""
     x0, y0, x1, y1 = start_box
     nx0, ny0, nx1, ny1 = x0, y0, x1, y1
     min_w = 0.06
     min_h = 0.05
+    old_w = max(0.01, x1 - x0)
+    old_h = max(0.01, y1 - y0)
+
+    is_corner = handle in ("nw", "ne", "se", "sw")
 
     if "w" in handle:
         nx0 = max(-0.2, min(x1 - min_w, rel_x))
@@ -73,8 +76,28 @@ def compute_resized_layer_geometry(
 
     new_w = max(min_w, min(1.6, nx1 - nx0))
     new_h = max(min_h, min(1.6, ny1 - ny0))
-    old_w = max(0.01, x1 - x0)
-    old_h = max(0.01, y1 - y0)
+
+    # Ecken standardmäßig proportional (wie in modernem Photoshop; Shift löst Seitenverhältnis)
+    if is_corner and keep_aspect:
+        scale_w = new_w / old_w
+        scale_h = new_h / old_h
+        factor = scale_w if abs(scale_w - 1.0) >= abs(scale_h - 1.0) else scale_h
+        factor = max(min_w / old_w, min(1.6 / old_w, factor))
+        new_w = max(min_w, min(1.6, old_w * factor))
+        new_h = max(min_h, min(1.6, old_h * factor))
+        # Gegenüberliegende Ecke als Anker festhalten
+        if "w" in handle:
+            nx0 = x1 - new_w
+            nx1 = x1
+        else:
+            nx0 = x0
+            nx1 = x0 + new_w
+        if "n" in handle:
+            ny0 = y1 - new_h
+            ny1 = y1
+        else:
+            ny0 = y0
+            ny1 = y0 + new_h
 
     if lay.kind == "text":
         if handle in ("n", "s"):
@@ -82,7 +105,7 @@ def compute_resized_layer_geometry(
         elif handle in ("e", "w"):
             ratio = new_w / old_w
         else:
-            ratio = max(new_w / old_w, new_h / old_h)
+            ratio = new_w / old_w if keep_aspect else max(new_w / old_w, new_h / old_h)
         lay.font_size = max(12, min(260, int(round(start_font_size * ratio))))
         lay.width_rel = max(0.10, min(1.5, new_w))
         lay.x_rel = max(0.0, min(1.0, (nx0 + nx1) / 2.0))
@@ -92,8 +115,11 @@ def compute_resized_layer_geometry(
     lay.x_rel = max(0.0, min(1.0, (nx0 + nx1) / 2.0))
     lay.y_rel = max(0.0, min(1.0, (ny0 + ny1) / 2.0))
     lay.width_rel = max(0.06, min(1.5, new_w))
-    if lay.kind == "image" and lay.polaroid_style and handle in ("nw", "ne", "se", "sw"):
-        lay.height_rel = None
+    if lay.kind == "image" and is_corner and keep_aspect:
+        if lay.polaroid_style or lay.height_rel is None:
+            lay.height_rel = None
+        else:
+            lay.height_rel = max(0.05, min(1.5, new_h))
     else:
         lay.height_rel = max(0.05, min(1.5, new_h))
 
@@ -137,12 +163,9 @@ class StudioCanvasView(ttk.LabelFrame):
         on_clone_stroke: Callable[[tuple[float, float], list[tuple[float, float]]], None] | None = None,
         on_clone_source_set: Callable[[tuple[float, float]], None] | None = None,
         on_zoom_synced: Callable[[int], None] | None = None,
+        on_context_action: Callable[[str], None] | None = None,
     ) -> None:
-        super().__init__(
-            parent,
-            text="Arbeitsfläche (Dreh-Knopf = Rotieren • Strg = Fein • Leertaste+Ziehen = Verschieben • Klick ins Leere = Abwählen)",
-            padding=6,
-        )
+        super().__init__(parent, text="Arbeitsfläche", padding=6)
         self.get_doc = get_doc
         self.get_selected_idx = get_selected_idx
         self.on_select_layer = on_select_layer
@@ -158,6 +181,7 @@ class StudioCanvasView(ttk.LabelFrame):
         self.on_clone_stroke = on_clone_stroke
         self.on_clone_source_set = on_clone_source_set
         self.on_zoom_synced = on_zoom_synced
+        self.on_context_action = on_context_action
 
         self._preview_pil: Image.Image | None = None
         self._preview_photo: ImageTk.PhotoImage | None = None
@@ -167,7 +191,7 @@ class StudioCanvasView(ttk.LabelFrame):
         self._show_grid: bool = False
         self._space_pan_active: bool = False
 
-        self._drag_mode: str | None = None  # None | "move" | "resize" | "rotate" | "stroke" | "select_shape" | "clone" | "pan"
+        self._drag_mode: str | None = None
         self._drag_handle: str | None = None
         self._drag_start_box: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
         self._drag_start_font_size: int = 44
@@ -177,6 +201,11 @@ class StudioCanvasView(ttk.LabelFrame):
         self._drag_snapshot_taken: bool = False
         self._handle_positions: dict[str, tuple[float, float]] = {}
 
+        self._snap_x_active: bool = False
+        self._snap_y_active: bool = False
+        self._hud_text: str | None = None
+        self._hud_pos: tuple[float, float] = (0.0, 0.0)
+
         self._stroke_points_rel: list[tuple[float, float]] = []
         self._stroke_last_px: tuple[float, float] | None = None
         self._last_hover_px: tuple[float, float] | None = None
@@ -185,7 +214,6 @@ class StudioCanvasView(ttk.LabelFrame):
         self._sel_start_rel: tuple[float, float] = (0.0, 0.0)
         self._sel_lasso_rel: list[tuple[float, float]] = []
 
-        # Scrollbares Canvas-Grid
         self.grid_rowconfigure(0, weight=1)
         self.grid_columnconfigure(0, weight=1)
 
@@ -202,6 +230,7 @@ class StudioCanvasView(ttk.LabelFrame):
         self.canvas.bind("<Motion>", self._on_motion)
         self.canvas.bind("<Leave>", lambda _e: self.canvas.delete("brush_cursor"))
         self.canvas.bind("<ButtonPress-1>", self._on_press)
+        self.canvas.bind("<ButtonPress-3>", self._on_right_click)
         self.canvas.bind("<Double-Button-1>", self._on_double_click)
         self.canvas.bind("<B1-Motion>", self._on_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
@@ -224,6 +253,9 @@ class StudioCanvasView(ttk.LabelFrame):
                 self.canvas.configure(cursor=fallback)
             except tk.TclError:
                 pass
+
+    def _preview_dims(self) -> tuple[int, int]:
+        return self.get_doc().scaled_size(max_side=800)
 
     def set_space_pan(self, active: bool) -> None:
         self._space_pan_active = active
@@ -276,7 +308,8 @@ class StudioCanvasView(ttk.LabelFrame):
         return (rx0 + rx * rw, ry0 + ry * rh)
 
     def layer_box_rel(self, lay: Layer) -> tuple[float, float, float, float]:
-        return LayerEngine.get_layer_rect_rel(self.get_doc(), lay, target_width=800, target_height=600)
+        pw, ph = self._preview_dims()
+        return LayerEngine.get_layer_rect_rel(self.get_doc(), lay, target_width=pw, target_height=ph)
 
     def _hit_handle(self, px: float, py: float, radius_px: float = 11.0) -> str | None:
         for name, (hx, hy) in self._handle_positions.items():
@@ -286,7 +319,50 @@ class StudioCanvasView(ttk.LabelFrame):
         return None
 
     def _hit_test(self, rel_x: float, rel_y: float) -> int | None:
-        return LayerEngine.hit_test_layers(self.get_doc(), rel_x, rel_y, target_width=800, target_height=600)
+        pw, ph = self._preview_dims()
+        return LayerEngine.hit_test_layers(self.get_doc(), rel_x, rel_y, target_width=pw, target_height=ph)
+
+    def _on_right_click(self, event: tk.Event) -> None:
+        if self._preview_pil is None or not self.on_context_action:
+            return
+        cx, cy = self._event_canvas_xy(event)
+        rel_x, rel_y = self._canvas_to_rel(cx, cy)
+        if 0.0 <= rel_x <= 1.0 and 0.0 <= rel_y <= 1.0:
+            hit = self._hit_test(rel_x, rel_y)
+            if hit is not None:
+                self.on_select_layer(hit)
+
+        sel_idx = self.get_selected_idx()
+        doc = self.get_doc()
+        menu = tk.Menu(
+            self,
+            tearoff=False,
+            bg=PALETTE["bg_card"],
+            fg=PALETTE["fg_primary"],
+            activebackground=PALETTE["teal"],
+            activeforeground="#061316",
+        )
+        if sel_idx is not None and 0 <= sel_idx < len(doc.layers):
+            lay = doc.layers[sel_idx]
+            menu.add_command(label="↔  Frei transformieren (Strg+T)", command=lambda: self.on_context_action("transform"))
+            menu.add_command(label="⧉  Ebene duplizieren (Strg+J)", command=lambda: self.on_context_action("duplicate"))
+            menu.add_separator()
+            menu.add_command(label="⤒  Ganz nach vorne", command=lambda: self.on_context_action("bring_front"))
+            menu.add_command(label="⤓  Ganz nach hinten", command=lambda: self.on_context_action("send_back"))
+            menu.add_separator()
+            menu.add_command(label="🎭  Ebenenmaske hinzufügen", command=lambda: self.on_context_action("add_mask"))
+            lock_lbl = "🔓  Entsperren" if lay.locked else "🔒  Sperren"
+            menu.add_command(label=lock_lbl, command=lambda: self.on_context_action("toggle_lock"))
+            menu.add_separator()
+            menu.add_command(label="🗑  Ebene löschen", command=lambda: self.on_context_action("delete"))
+        else:
+            menu.add_command(label="🖼  Foto einfügen (O)", command=lambda: self.on_context_action("add_photo"))
+            menu.add_command(label="T  Text hinzufügen (T)", command=lambda: self.on_context_action("add_text"))
+            menu.add_command(label="⇄  Hoch / Quer tauschen", command=lambda: self.on_context_action("swap_ori"))
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
 
     def _draw_brush_cursor(self, cx: float, cy: float) -> None:
         self.canvas.delete("brush_cursor")
@@ -351,7 +427,6 @@ class StudioCanvasView(ttk.LabelFrame):
         if self._preview_pil is None:
             return
 
-        # Leertaste + Ziehen = Arbeitsfläche verschieben (Pan)
         if self._space_pan_active:
             self._drag_mode = "pan"
             self.canvas.scan_mark(event.x, event.y)
@@ -507,9 +582,13 @@ class StudioCanvasView(ttk.LabelFrame):
             self.on_before_change()
             self._drag_snapshot_taken = True
 
+        state = int(getattr(event, "state", 0))
+        shift_held = bool(state & 0x0001)
+
         if self._drag_mode == "rotate":
-            shift_held = bool(int(getattr(event, "state", 0)) & 0x0001)
             lay.rotation = compute_rotated_angle(self._rot_center_px, (cx, cy), snap_15=shift_held)
+            self._hud_text = f"{lay.rotation:+.0f}°"
+            self._hud_pos = (cx + 16, cy - 16)
             self.on_layer_changed()
             return
 
@@ -521,12 +600,19 @@ class StudioCanvasView(ttk.LabelFrame):
                 start_font_size=self._drag_start_font_size,
                 rel_x=rel_x,
                 rel_y=rel_y,
+                keep_aspect=not shift_held,
             )
+            if lay.kind == "text":
+                self._hud_text = f"{lay.font_size} pt"
+            else:
+                w_px = int(round(lay.width_rel * doc.width))
+                h_px = int(round((lay.height_rel or lay.width_rel) * doc.height))
+                self._hud_text = f"{w_px} × {h_px} px"
+            self._hud_pos = (cx + 16, cy - 16)
             self.on_layer_changed()
             return
 
         if self._drag_mode == "move":
-            state = int(getattr(event, "state", 0))
             fine_mode = bool(state & 0x0004)
             disable_snap = bool(state & 0x0008 or state & 0x20000)
             nx, ny = compute_precision_move(
@@ -538,9 +624,15 @@ class StudioCanvasView(ttk.LabelFrame):
             )
             lay.x_rel = nx
             lay.y_rel = ny
+            self._snap_x_active = (not disable_snap and not fine_mode and abs(nx - 0.5) < 1e-6)
+            self._snap_y_active = (not disable_snap and not fine_mode and abs(ny - 0.5) < 1e-6)
             self.on_layer_changed()
 
     def _on_release(self, event: tk.Event) -> None:
+        self._snap_x_active = False
+        self._snap_y_active = False
+        self._hud_text = None
+
         if self._drag_mode == "pan":
             self._drag_mode = None
             return
@@ -586,12 +678,12 @@ class StudioCanvasView(ttk.LabelFrame):
             self._drag_mode = None
             self._drag_handle = None
             self._safe_set_cursor("")
+            self.refresh()
 
     def _on_wheel(self, event: tk.Event, delta_override: int | None = None) -> None:
         delta = delta_override if delta_override is not None else getattr(event, "delta", 0)
         step = 1 if delta > 0 else -1
 
-        # Strg + Mausrad = Arbeitsfläche zoomen (wie in Word / Photoshop)
         if bool(int(getattr(event, "state", 0)) & 0x0004):
             cur = self._zoom_factor if self._zoom_factor is not None else 1.0
             new_pct = max(25, min(300, int(round(cur * 100)) + step * 10))
@@ -637,7 +729,7 @@ class StudioCanvasView(ttk.LabelFrame):
             self.canvas.create_text(
                 cw / 2,
                 ch / 2,
-                text="Links auf 'Foto' (O), 'Leere' (N) oder oben eine Vorlage wählen.",
+                text="Links auf 'Foto' (O), 'Form' (N) oder oben eine Vorlage wählen.",
                 fill=PALETTE["fg_muted"],
                 justify=tk.CENTER,
                 font=("Segoe UI", 10),
@@ -645,7 +737,8 @@ class StudioCanvasView(ttk.LabelFrame):
             return
 
         try:
-            rendered = LayerEngine.render_image(doc, target_width=800, target_height=600, show_checkerboard=True)
+            pw, ph = self._preview_dims()
+            rendered = LayerEngine.render_image(doc, target_width=pw, target_height=ph, show_checkerboard=True)
             if self._zoom_factor is None:
                 disp = rendered.copy()
                 disp.thumbnail((max(80, cw - 28), max(80, ch - 44)))
@@ -674,6 +767,14 @@ class StudioCanvasView(ttk.LabelFrame):
                     self.canvas.create_line(gx, ry0, gx, ry0 + disp.height, fill="#475569", dash=(3, 3))
                     self.canvas.create_line(rx0, gy, rx0 + disp.width, gy, fill="#475569", dash=(3, 3))
 
+            # Sichtbare Einrast-Hilfslinien (Smart Guides bei 50%)
+            if self._snap_x_active:
+                mx = rx0 + disp.width / 2.0
+                self.canvas.create_line(mx, ry0, mx, ry0 + disp.height, fill=PALETTE["teal_bright"], width=1.5, dash=(4, 3))
+            if self._snap_y_active:
+                my = ry0 + disp.height / 2.0
+                self.canvas.create_line(rx0, my, rx0 + disp.width, my, fill=PALETTE["teal_bright"], width=1.5, dash=(4, 3))
+
             sel_idx = self.get_selected_idx()
             if sel_idx is not None and 0 <= sel_idx < len(doc.layers):
                 lay = doc.layers[sel_idx]
@@ -699,7 +800,6 @@ class StudioCanvasView(ttk.LabelFrame):
                         "sw": (px0, py1),
                         "w": (px0, pmy),
                     }
-                    # Runder Dreh-Anfasser über der oberen Mitte (nur wenn entsperrt)
                     if not lay.locked:
                         rot_x, rot_y = pmx, py0 - 22.0
                         handles["rot"] = (rot_x, rot_y)
@@ -727,6 +827,17 @@ class StudioCanvasView(ttk.LabelFrame):
                 self.canvas.create_oval(sx - 6, sy - 6, sx + 6, sy + 6, outline="#fbbf24", width=2)
                 self.canvas.create_line(sx - 9, sy, sx + 9, sy, fill="#fbbf24", width=1.5)
                 self.canvas.create_line(sx, sy - 9, sx, sy + 9, fill="#fbbf24", width=1.5)
+
+            if self._hud_text:
+                hx, hy = self._hud_pos
+                self.canvas.create_rectangle(
+                    hx - 4, hy - 11, hx + len(self._hud_text) * 7 + 8, hy + 11,
+                    fill="#111827", outline=PALETTE["teal"], width=1,
+                )
+                self.canvas.create_text(
+                    hx + 2, hy, text=self._hud_text, anchor=tk.W,
+                    fill=PALETTE["teal_bright"], font=("Consolas", 8, "bold"),
+                )
 
             if self._active_tool in ("brush", "eraser", "clone") and self._last_hover_px is not None:
                 self._draw_brush_cursor(*self._last_hover_px)
