@@ -64,8 +64,10 @@ class KalenderDingsApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title(f"KalenderDings v{__version__} – Kalendergenerator (A4–A0)")
-        self.geometry("1340x860")
-        self.minsize(1100, 740)
+        sw = max(960, self.winfo_screenwidth() - 60)
+        sh = max(640, self.winfo_screenheight() - 90)
+        self.geometry(f"{min(1320, sw)}x{min(840, sh)}+20+15")
+        self.minsize(960, 620)
         apply_ultrachic_theme(self)
         apply_window_icon(self)
 

@@ -58,10 +58,10 @@ class PSOptionsBar(tk.Frame):
         tpl_labels = [f"{k} | {v}" for k, v in STUDIO_TEMPLATES.items()]
         self.var_tpl_display = tk.StringVar(value=tpl_labels[0])
         ttk.Combobox(
-            self, textvariable=self.var_tpl_display, values=tpl_labels, state="readonly", width=24
+            self, textvariable=self.var_tpl_display, values=tpl_labels, state="readonly", width=20
         ).pack(side=tk.LEFT, padx=(0, 3))
         ttk.Button(self, text="Starten", style="Coral.TButton", command=self._emit_template).pack(
-            side=tk.LEFT, padx=(0, 10)
+            side=tk.LEFT, padx=(0, 6)
         )
 
         # Layout-Preset
@@ -71,9 +71,9 @@ class PSOptionsBar(tk.Frame):
         lay_labels = [f"{k} | {v}" for k, v in COLLAGE_LAYOUTS.items()]
         self.var_layout_display = tk.StringVar(value=lay_labels[0])
         ttk.Combobox(
-            self, textvariable=self.var_layout_display, values=lay_labels, state="readonly", width=19
+            self, textvariable=self.var_layout_display, values=lay_labels, state="readonly", width=16
         ).pack(side=tk.LEFT, padx=(0, 3))
-        ttk.Button(self, text="OK", width=3, command=self._emit_layout).pack(side=tk.LEFT, padx=(0, 10))
+        ttk.Button(self, text="OK", width=3, command=self._emit_layout).pack(side=tk.LEFT, padx=(0, 6))
 
         # Zoom & Hilfslinien
         cmb_z = ttk.Combobox(

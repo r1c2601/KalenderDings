@@ -45,8 +45,12 @@ class CollageDialog(tk.Toplevel):
     ) -> None:
         super().__init__(parent)
         self.title(f"KalenderDings Studio – {month_label} {year}")
-        self.geometry("1360x820")
-        self.minsize(1060, 660)
+        sw = max(960, self.winfo_screenwidth() - 60)
+        sh = max(620, self.winfo_screenheight() - 90)
+        win_w = min(1320, sw)
+        win_h = min(800, sh)
+        self.geometry(f"{win_w}x{win_h}+20+15")
+        self.minsize(920, 580)
         # Voll aufspann- und ablegbar (kein transient/grab_set Zwang!)
         self.resizable(True, True)
         apply_ultrachic_theme(self)
@@ -120,7 +124,6 @@ class CollageDialog(tk.Toplevel):
             on_tool_action=self._on_toolbar_action,
             on_pick_fg_color=self._pick_layer_color,
             on_pick_bg_color=self._pick_bg_color,
-            on_toggle_bg_transparent=self._set_bg_transparent,
         )
         self.toolbar.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 8))
 

@@ -324,3 +324,36 @@ def test_v081_transparent_bg_checkerboard_png_and_pdf(tmp_path) -> None:
         2027, tpl, year_data, pdf_path, month_images={0: png_path, 1: png_path}
     )
     assert pdf_path.exists() and pdf_path.stat().st_size > 10_000
+
+
+def test_v082_studio_constructor_signatures_match_calls() -> None:
+    import ast
+    import inspect
+    from pathlib import Path
+
+    from kalenderdings.gui.studio.canvas_view import StudioCanvasView
+    from kalenderdings.gui.studio.ps_options_bar import PSOptionsBar
+    from kalenderdings.gui.studio.ps_right_dock import PSRightDock
+    from kalenderdings.gui.studio.ps_toolbar import PSToolbar
+
+    targets = {
+        "PSToolbar": PSToolbar,
+        "PSOptionsBar": PSOptionsBar,
+        "PSRightDock": PSRightDock,
+        "StudioCanvasView": StudioCanvasView,
+    }
+
+    sw_file = Path(__file__).resolve().parents[1] / "src/kalenderdings/gui/studio/studio_window.py"
+    tree = ast.parse(sw_file.read_text(encoding="utf-8"))
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in targets:
+            cls = targets[node.func.id]
+            found.add(node.func.id)
+            sig = inspect.signature(cls.__init__)
+            valid_params = set(sig.parameters.keys()) - {"self"}
+            for kw in node.keywords:
+                assert kw.arg in valid_params, (
+                    f"{node.func.id} erhält unbekanntes Argument '{kw.arg}' (erlaubt: {sorted(valid_params)})"
+                )
+    assert found == set(targets.keys())

@@ -1,6 +1,11 @@
-# KalenderDings v0.8.1
+# KalenderDings v0.8.2
 
 Desktop-Kalendergenerator für **A4 bis A0** im ultrachicken Darkmode – mit eigenem **Flieger-Tauben-Logo (`kalenderdings.ico` + `kalenderpiep.png`)**, 3-Sekunden-Splashscreen, voll maximier- & ablegbarem **Photoshop-Studio**, Transparenz-/Frame-Effekten, Studio-Vorlagen und 14-Seiten-PDF.
+
+## Hotfix v0.8.2
+- **Studio-Startfehler behoben:** Falsch übergebenes Keyword-Argument in `PSToolbar(...)` entfernt, wodurch Toolbar, Arbeitsfläche und rechtes Dock jetzt wieder vollständig erscheinen.
+- **Automatische Bildschirm-Anpassung:** Hauptfenster und Studio passen ihre Startgröße jetzt automatisch an die Bildschirmauflösung/DPI-Skalierung an, sodass rechts keine Buttons mehr abgeschnitten werden.
+- **Neuer Signatur-Test:** Prüft alle Studio-Konstruktor-Aufrufe automatisch in `pytest`.
 
 ## Neu in v0.8.1
 - **Transparenter Hintergrund (Photoshop-Schachbrett):** Im Tab `BG / KI` über `🏁 Transp.` oder das Textur-Dropdown wählbar. Zeigt im Studio das klassische Schachbrettmuster und exportiert verlustfrei als echtes **RGBA-PNG** – sodass im Kalender-PDF die Seitenfarbe nahtlos durchscheint.
