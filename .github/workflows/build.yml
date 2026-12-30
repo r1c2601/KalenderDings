@@ -51,10 +51,12 @@ jobs:
             --clean `
             --noconfirm `
             --name KalenderDings `
+            --icon "kalenderdings.ico" `
             --paths src `
             --hidden-import "PIL._tkinter_finder" `
             --add-data "src/kalenderdings/config;kalenderdings/config" `
             --add-data "src/kalenderdings/data;kalenderdings/data" `
+            --add-data "src/kalenderdings/assets;kalenderdings/assets" `
             src/kalenderdings/main.py
 
       - name: EXE als Artifact hochladen
