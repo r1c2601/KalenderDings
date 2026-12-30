@@ -46,9 +46,11 @@ class PSToolbar(tk.Frame):
     """Kompakte vertikale Photoshop-Toolbar links (66px) mit kleineren, beschrifteten Tasten & Farbfeldern."""
 
     TOOLS: list[tuple[str, str, str, str]] = [
-        ("select", "↖", "Schieben", "Verschieben / Auswählen (V)"),
+        ("select", "↖", "Schieben", "Verschieben / Auswählen (V) • Strg = Feinmodus • Alt = ohne Snap"),
         ("add_photo", "🖼", "Foto", "Fotos platzieren / hinzufügen (O)"),
         ("add_empty", "⬜", "Leere", "Leere / Rahmen-Ebene hinzufügen (N)"),
+        ("brush", "🖌", "Pinsel", "Pinsel – Malen oder Maske ein-/ausblenden (B)"),
+        ("eraser", "🧽", "Radier", "Radiergummi – Zerstörungsfrei auf Maske ausblenden (E)"),
         ("crop", "✂", "Schnitt", "Foto zuschneiden (C)"),
         ("wand", "🪄", "Stab", "Zauberstab-Freistellen – Klick ins Bild (W)"),
         ("auto_cutout", "✨", "Auto", "Auto-Freistellen (A)"),
@@ -91,7 +93,7 @@ class PSToolbar(tk.Frame):
                 activeforeground=PALETTE["teal_bright"],
                 relief=tk.FLAT,
                 bd=0,
-                pady=3,
+                pady=2,
                 cursor="hand2",
                 command=lambda k=key: self.on_tool_action(k),
             )

@@ -31,7 +31,10 @@ from kalenderdings.core.models import (
     PaperFormat,
 )
 from kalenderdings.core.paths import seed_initial_data
+from kalenderdings.core.renderer.layer_engine import LayerEngine
+from kalenderdings.core.renderer.package_io import load_kdgd, load_kdsd, save_kdgd
 from kalenderdings.core.renderer.pdf_engine import MONTH_SHORT_DE, PDFCalendarRenderer
+from kalenderdings.core.renderer.project_store import StudioProjectStore
 from kalenderdings.core.settings_store import SettingsStore
 from kalenderdings.core.template_manager import TemplateManager
 from kalenderdings.core.vacation_provider import VacationProvider
@@ -170,6 +173,34 @@ class KalenderDingsApp(tk.Tk):
         ttk.Button(topbar, text="Speichern…", command=self._save_template).pack(
             side=tk.LEFT, padx=2
         )
+
+        proj_mb = tk.Menubutton(
+            topbar,
+            text="📦 Projekt (.kdgd / .kdsd) ▾",
+            bg="#1f2937",
+            fg=PALETTE["teal_bright"],
+            activebackground=PALETTE["teal"],
+            activeforeground="#061316",
+            relief=tk.FLAT,
+            padx=10,
+            pady=5,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        )
+        proj_menu = tk.Menu(
+            proj_mb,
+            tearoff=False,
+            bg=PALETTE["bg_card"],
+            fg=PALETTE["fg_primary"],
+            activebackground=PALETTE["teal"],
+            activeforeground="#061316",
+        )
+        proj_menu.add_command(label="💾 Gesamt-Kalender speichern (.kdgd)…", command=self._save_kdgd_project)
+        proj_menu.add_command(label="📂 Gesamt-Kalender öffnen (.kdgd)…", command=self._load_kdgd_project)
+        proj_menu.add_separator()
+        proj_menu.add_command(label="🖼 Studio-Einzelmotiv auf diese Seite laden (.kdsd)…", command=self._import_kdsd_to_page)
+        proj_mb.configure(menu=proj_menu)
+        proj_mb.pack(side=tk.LEFT, padx=(10, 2))
 
         ttk.Button(
             topbar,
@@ -950,6 +981,103 @@ class KalenderDingsApp(tk.Tk):
         self.cmb_templates.configure(values=self.template_manager.list_templates())
         self.var_template_name.set(saved_path.stem)
         self.var_status.set(f"● Vorlage gespeichert: {saved_path.name}")
+
+
+    def _save_kdgd_project(self) -> None:
+        year = self.var_year.get()
+        tpl = self._current_template()
+        default_name = f"Kalender_{year}_{tpl.paper_format.value}.kdgd"
+        out = filedialog.asksaveasfilename(
+            title="Komplettes Kalender-Projekt speichern (.kdgd)",
+            defaultextension=".kdgd",
+            initialfile=default_name,
+            filetypes=[("KalenderDings Gesamt-Projekt", "*.kdgd")],
+            parent=self,
+        )
+        if not out:
+            return
+        try:
+            store = StudioProjectStore(self.app_data_dir / "projects")
+            save_kdgd(
+                output_path=Path(out),
+                year=year,
+                template=tpl,
+                events=self.current_events,
+                month_images=self.month_images,
+                back_images=self.back_images,
+                project_store=store,
+            )
+            self.var_status.set(f"● Gesamt-Projekt gespeichert: {Path(out).name}")
+        except Exception as exc:
+            messagebox.showerror("Speichern fehlgeschlagen", str(exc), parent=self)
+
+    def _load_kdgd_project(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Komplettes Kalender-Projekt öffnen (.kdgd)",
+            filetypes=[("KalenderDings Gesamt-Projekt", "*.kdgd"), ("Alle Dateien", "*.*")],
+            parent=self,
+        )
+        if not path:
+            return
+        try:
+            year, tpl, events, m_imgs, b_imgs = load_kdgd(Path(path), self.app_data_dir)
+            self.var_year.set(year)
+            self.var_format.set(tpl.paper_format.value)
+            self.var_orientation.set(tpl.orientation.value)
+            self.var_cal_type.set(tpl.calendar_type.value)
+            self.var_layout_style.set(tpl.layout_style)
+            self.var_duplex.set(tpl.duplex)
+            self.var_back_style.set(tpl.back_page_style)
+            self.month_back_styles = dict(tpl.month_back_styles)
+            self.var_matrix_pos.set(tpl.vacation_matrix_position)
+            self.var_bleed.set(tpl.bleed_mm)
+            self.var_theme.set(tpl.theme)
+            self.var_include_cover.set(tpl.include_cover_page)
+            self.var_cover_title.set(tpl.cover_title)
+            self.var_state.set(tpl.primary_state)
+            self.var_show_holidays.set(tpl.show_holidays)
+            self.var_show_vacations.set(tpl.show_school_holidays)
+            self.var_matrix_back.set(tpl.vacation_matrix_back_cover)
+            self.current_events = events
+            self.current_events_name = Path(path).stem
+            self.month_images = m_imgs
+            self.back_images = b_imgs
+            self._sync_back_style_dropdown()
+            self.var_status.set(f"● Gesamt-Projekt geladen: {Path(path).name} ({len(m_imgs)} Vorder-, {len(b_imgs)} Rückseiten)")
+            self._refresh_preview()
+        except Exception as exc:
+            messagebox.showerror("Laden fehlgeschlagen", str(exc), parent=self)
+
+    def _import_kdsd_to_page(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Studio-Einzelmotiv auf diese Seite laden (.kdsd)",
+            filetypes=[("KalenderDings Studio-Datei", "*.kdsd"), ("Alle Dateien", "*.*")],
+            parent=self,
+        )
+        if not path:
+            return
+        try:
+            month = self.var_month.get()
+            year = self.var_year.get()
+            side = self.var_side.get()
+            doc, prev_p = load_kdsd(Path(path), self.app_data_dir / "images")
+            store = StudioProjectStore(self.app_data_dir / "projects")
+            store.save(year, month, doc, side=side)
+            if prev_p is None or not prev_p.exists():
+                side_tag = "_back" if side == "back" else ""
+                prev_p = self.app_data_dir / "images" / f"kdsd_import_{year}_{month:02d}{side_tag}.png"
+                prev_p.write_bytes(LayerEngine.render_png_bytes(doc, target_width=2000, target_height=1500))
+            if side == "back":
+                self.back_images[month] = prev_p
+                self.month_back_styles[str(month)] = "custom_image"
+                self.var_duplex.set(True)
+                self._sync_back_style_dropdown()
+            else:
+                self.month_images[month] = prev_p
+            self.var_status.set(f"● Studio-Motiv '{Path(path).name}' auf {MONTH_SHORT_DE[month]} übernommen (Ebenen im Studio bearbeitbar).")
+            self._refresh_preview()
+        except Exception as exc:
+            messagebox.showerror("Import fehlgeschlagen", str(exc), parent=self)
 
     def _open_event_editor(self) -> None:
         def _on_apply(events: list[CustomEvent], list_name: str | None) -> None:

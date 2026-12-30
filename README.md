@@ -1,8 +1,20 @@
-# KalenderDings v0.9.0
+# KalenderDings v1.0.0
 
 Desktop-Kalendergenerator für **A4 bis A0** im ultrachicken Darkmode – mit eigenem **Flieger-Tauben-Logo (`kalenderdings.ico` + `kalenderpiep.png`)**, 3-Sekunden-Splashscreen, voll maximier- & ablegbarem **Photoshop-Studio**, Transparenz-/Frame-Effekten, Studio-Vorlagen und 14-Seiten-PDF.
 
-## Neu in v0.9.0
+## Neu in v1.0.0 (Photoshop2go Paket A + `.kdsd` / `.kdgd`)
+- **Präzisions-Positionierung & Komfort:**
+  - **8 echte Zieh-Anfasser** (Ecken + Kanten) für Fotos, Rahmen und Textfelder (inkl. Live-Skalierung der Schriftgröße).
+  - **`Strg` + Mausziehen** = Feinmodus (1/5 Zeitlupe), **`Alt` + Mausziehen** = stufenlos ohne Einrasten, aktive Ebene hat beim Klicken Vorrang.
+  - **Pfeiltasten (`← ↑ → ↓`)** = 1 px Feinschubsen (`Shift` + Pfeile = 10 px), **0,1-%-Eingabefelder**, **Doppelklick auf Text** und **Live-Vorschau beim Tippen**.
+- **Eigene portable Projektformate (ZIP-Container):**
+  - **`*.kdsd` (Studio-Einzelmotiv):** Speichert alle Ebenen, Masken, Mal-Ebenen, Schriftarten, Originalbilder und `preview.png` 100 % portabel in einer Datei. Plus Flach-Export als `.png`, `.jpg`, `.webp`, `.pdf`.
+  - **`*.kdgd` (Gesamt-Kalender):** Bündelt das gesamte Jahr (Format, Region, Termine, Vorder- & Rückseiten inkl. aller bearbeitbaren Studio-Projekte) in einer einzigen Datei.
+- **Photoshop2go Stufe 1:**
+  - **Zerstörungsfreie Ebenenmasken** (`+ Maske`, `Invert.`, `Maske ✕`), **Pinsel (`B`) & Radiergummi (`E`)** mit Größe, Härte, Deckkraft und eigenen transparenten Mal-Ebenen.
+  - **System-Schriftarten-Dropdown** für Text-Ebenen.
+
+## Highlights aus v0.9.0
 - **Photoshop-Schachbrett ab Start:** Neue Studio-Blätter starten ab sofort automatisch auf transparentem Hintergrund (klassisches Schachbrettmuster in der Vorschau, verlustfreies RGBA-PNG beim Export).
 - **Echte Rückseiten für jedes Kalenderblatt (Duplex):** Im Hauptfenster direkt zwischen **📄 Vorderseite** und **🔁 Rückseite** umschalten – mit 6 wählbaren Varianten (global oder pro Monat):
   - *Leer / Weiß (Duplex-Schutz)*, *Notizen & Ziele (Liniert)*, *Kariert (5mm-Karo)*, *Punktraster (Bullet-Journal)*, *Monats-Übersicht & Checkliste* (zeigt automatisch Feiertage & eigene Termine des Monats + To-do-Kästchen) und *Frei gestaltbar* (eigenes Foto, KI-Bild oder eigenes Studio-Projekt).

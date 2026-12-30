@@ -1,0 +1,162 @@
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+
+def _hex_to_rgb(color: str) -> tuple[int, int, int]:
+    c = color.strip().lstrip("#")
+    if len(c) == 3:
+        c = "".join(ch * 2 for ch in c)
+    if len(c) != 6:
+        return (255, 255, 255)
+    try:
+        return (int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16))
+    except ValueError:
+        return (255, 255, 255)
+
+
+def ensure_white_mask(mask_path: Path, size: tuple[int, int] = (1024, 1024)) -> Path:
+    mask_path.parent.mkdir(parents=True, exist_ok=True)
+    if not mask_path.exists():
+        Image.new("L", size, 255).save(mask_path, format="PNG")
+    return mask_path
+
+
+def ensure_paint_canvas(paint_path: Path, size: tuple[int, int] = (1600, 1200)) -> Path:
+    paint_path.parent.mkdir(parents=True, exist_ok=True)
+    if not paint_path.exists():
+        Image.new("RGBA", size, (0, 0, 0, 0)).save(paint_path, format="PNG")
+    return paint_path
+
+
+def invert_mask(mask_path: Path) -> None:
+    if not mask_path.exists():
+        return
+    with Image.open(mask_path) as im:
+        inv = ImageChops.invert(im.convert("L"))
+        inv.save(mask_path, format="PNG")
+
+
+def _make_brush_tip(diameter: int, hardness: float, opacity: float) -> Image.Image:
+    d = max(2, int(diameter))
+    h = max(0.0, min(1.0, float(hardness)))
+    op = max(0.02, min(1.0, float(opacity)))
+
+    blur_r = (1.0 - h) * (d * 0.32)
+    pad = int(math.ceil(blur_r * 2.2)) + 2
+    size = d + 2 * pad
+    tip = Image.new("L", (size, size), 0)
+    draw = ImageDraw.Draw(tip)
+    draw.ellipse([pad, pad, pad + d - 1, pad + d - 1], fill=int(round(255 * op)))
+    if blur_r >= 0.6:
+        tip = tip.filter(ImageFilter.GaussianBlur(radius=blur_r))
+    return tip
+
+
+def _interpolate_points(
+    points: list[tuple[float, float]], spacing_px: float
+) -> list[tuple[float, float]]:
+    if not points:
+        return []
+    if len(points) == 1:
+        return [points[0]]
+    step = max(1.5, spacing_px)
+    out: list[tuple[float, float]] = [points[0]]
+    for (x0, y0), (x1, y1) in zip(points, points[1:], strict=False):
+        dx = x1 - x0
+        dy = y1 - y0
+        dist = math.hypot(dx, dy)
+        if dist < 0.5:
+            continue
+        n = max(1, int(dist / step))
+        for i in range(1, n + 1):
+            t = i / n
+            out.append((x0 + dx * t, y0 + dy * t))
+    return out
+
+
+def apply_stroke_to_mask(
+    mask_path: Path,
+    points_rel: list[tuple[float, float]],
+    radius_rel: float = 0.04,
+    hardness: float = 0.55,
+    opacity: float = 0.85,
+    reveal: bool = False,
+) -> Path:
+    ensure_white_mask(mask_path)
+    with Image.open(mask_path) as src:
+        mask = src.convert("L")
+
+    w, h = mask.size
+    diameter = max(4, int(round(radius_rel * 2.0 * min(w, h))))
+    tip = _make_brush_tip(diameter, hardness=hardness, opacity=opacity)
+    tw, th = tip.size
+    val = 255 if reveal else 0
+    color_patch = Image.new("L", (tw, th), val)
+
+    pts_px = [(rx * w, ry * h) for rx, ry in points_rel]
+    stamps = _interpolate_points(pts_px, spacing_px=max(2.0, diameter * 0.22))
+
+    for cx, cy in stamps:
+        ox = int(round(cx - tw / 2))
+        oy = int(round(cy - th / 2))
+        mask.paste(color_patch, (ox, oy), tip)
+
+    mask.save(mask_path, format="PNG")
+    return mask_path
+
+
+def apply_stroke_to_paint_layer(
+    paint_path: Path,
+    points_rel: list[tuple[float, float]],
+    color_hex: str = "#14b8a6",
+    radius_rel: float = 0.025,
+    hardness: float = 0.65,
+    opacity: float = 0.90,
+    erase: bool = False,
+    canvas_size: tuple[int, int] = (1600, 1200),
+) -> Path:
+    ensure_paint_canvas(paint_path, size=canvas_size)
+    with Image.open(paint_path) as src:
+        canvas = src.convert("RGBA")
+
+    w, h = canvas.size
+    diameter = max(4, int(round(radius_rel * 2.0 * min(w, h))))
+    tip = _make_brush_tip(diameter, hardness=hardness, opacity=opacity)
+    tw, th = tip.size
+
+    pts_px = [(rx * w, ry * h) for rx, ry in points_rel]
+    stamps = _interpolate_points(pts_px, spacing_px=max(2.0, diameter * 0.20))
+
+    if erase:
+        alpha = canvas.getchannel("A")
+        zero_patch = Image.new("L", (tw, th), 0)
+        for cx, cy in stamps:
+            ox = int(round(cx - tw / 2))
+            oy = int(round(cy - th / 2))
+            alpha.paste(zero_patch, (ox, oy), tip)
+        canvas.putalpha(alpha)
+    else:
+        rgb = _hex_to_rgb(color_hex)
+        stroke_ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        dab = Image.new("RGBA", (tw, th), (*rgb, 255))
+        dab.putalpha(tip)
+        for cx, cy in stamps:
+            ox = int(round(cx - tw / 2))
+            oy = int(round(cy - th / 2))
+            sub_x0 = max(0, ox)
+            sub_y0 = max(0, oy)
+            sub_x1 = min(w, ox + tw)
+            sub_y1 = min(h, oy + th)
+            if sub_x1 <= sub_x0 or sub_y1 <= sub_y0:
+                continue
+            crop_dab = dab.crop((sub_x0 - ox, sub_y0 - oy, sub_x1 - ox, sub_y1 - oy))
+            region = stroke_ov.crop((sub_x0, sub_y0, sub_x1, sub_y1))
+            stroke_ov.paste(Image.alpha_composite(region, crop_dab), (sub_x0, sub_y0))
+        canvas = Image.alpha_composite(canvas, stroke_ov)
+
+    canvas.save(paint_path, format="PNG")
+    return paint_path

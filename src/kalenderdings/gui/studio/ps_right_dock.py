@@ -4,6 +4,7 @@ import tkinter as tk
 from collections.abc import Callable
 from tkinter import ttk
 
+from kalenderdings.core.renderer.font_catalog import DEFAULT_FONT_LABEL, list_font_names
 from kalenderdings.core.renderer.layer_engine import (
     BLEND_MODES,
     COLOR_FILTERS,
@@ -14,9 +15,16 @@ from kalenderdings.core.renderer.textures import TEXTURE_PRESETS
 from kalenderdings.gui.studio.bg_panel import BG_PROMPT_PRESETS
 from kalenderdings.gui.theme import PALETTE
 
+BRUSH_TARGETS: dict[str, str] = {
+    "auto": "Auto (Maske / Mal-Ebene)",
+    "mask_hide": "Maske: Ausblenden (Schwarz)",
+    "mask_reveal": "Maske: Einblenden (Weiß)",
+    "paint": "Mal-Ebene (Farbe)",
+}
+
 
 class PSRightDock(ttk.Frame):
-    """Rechtes Photoshop-Dock: 4 kompakte Tabs (Ebene, Effekte, Farbe, BG/KI) + klassisches Ebenen-Panel."""
+    """Rechtes Photoshop-Dock: 5 kompakte Tabs (Ebene, Pinsel, Effekte, Farbe, BG/KI) + klassisches Ebenen-Panel."""
 
     def __init__(
         self,
@@ -45,8 +53,13 @@ class PSRightDock(ttk.Frame):
         on_pipette_bg_color: Callable[[], None],
         on_generate_ai_bg: Callable[[str, str], None],
         on_clear_ai_bg: Callable[[], None],
+        on_pick_brush_color: Callable[[], None],
+        on_add_mask: Callable[[], None],
+        on_invert_mask: Callable[[], None],
+        on_remove_mask: Callable[[], None],
+        on_add_paint_layer: Callable[[], None],
     ) -> None:
-        super().__init__(parent, width=325)
+        super().__init__(parent, width=340)
         self.pack_propagate(False)
 
         self.on_select_layer = on_select_layer
@@ -55,16 +68,22 @@ class PSRightDock(ttk.Frame):
         self.on_generate_ai_bg = on_generate_ai_bg
         self._syncing = False
 
-        # Layer vars
         self.var_opacity = tk.IntVar(value=100)
         self.var_blend = tk.StringVar(value="normal")
-        self.var_x = tk.IntVar(value=50)
-        self.var_y = tk.IntVar(value=50)
+        self.var_x = tk.DoubleVar(value=50.0)
+        self.var_y = tk.DoubleVar(value=50.0)
         self.var_scale = tk.IntVar(value=45)
         self.var_rot = tk.IntVar(value=0)
         self.var_caption = tk.StringVar(value="")
+        self.var_font_family = tk.StringVar(value=DEFAULT_FONT_LABEL)
 
-        # Frame & Transparency vars
+        self.var_brush_size = tk.IntVar(value=42)
+        self.var_brush_hardness = tk.IntVar(value=55)
+        self.var_brush_opacity = tk.IntVar(value=85)
+        self.var_brush_color = tk.StringVar(value="#14b8a6")
+        target_labels = [f"{k} | {v}" for k, v in BRUSH_TARGETS.items()]
+        self.var_brush_target_display = tk.StringVar(value=target_labels[0])
+
         self.var_frame_style = tk.StringVar(value="solid")
         self.var_border = tk.IntVar(value=8)
         self.var_radius = tk.IntVar(value=0)
@@ -73,51 +92,97 @@ class PSRightDock(ttk.Frame):
         self.var_shadow = tk.BooleanVar(value=True)
         self.var_shadow_alpha = tk.IntVar(value=45)
 
-        # Color vars
         self.var_brightness = tk.IntVar(value=100)
         self.var_contrast = tk.IntVar(value=100)
         self.var_saturation = tk.IntVar(value=100)
         self.var_filter = tk.StringVar(value="none")
 
-        # --- OBERER BEREICH: 4 Tabs ---
         nb = ttk.Notebook(self)
         nb.pack(fill=tk.X, pady=(0, 8))
 
-        # Tab 1: Ebene (Transform, Spiegeln, Ausrichten, Text)
         t_pos = ttk.Frame(nb, padding=8, style="Card.TFrame")
         nb.add(t_pos, text="Ebene")
 
         ttk.Label(t_pos, text="Pos X / Y (%):", style="Card.TLabel").grid(row=0, column=0, sticky=tk.W, pady=2)
         xy = ttk.Frame(t_pos, style="Card.TFrame")
         xy.grid(row=0, column=1, sticky=tk.EW, pady=2)
-        ttk.Spinbox(xy, from_=0, to=100, textvariable=self.var_x, width=5, command=self._emit_prop).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Spinbox(xy, from_=0, to=100, textvariable=self.var_y, width=5, command=self._emit_prop).pack(side=tk.LEFT)
+        sp_x = ttk.Spinbox(xy, from_=0.0, to=100.0, increment=0.1, format="%.1f", textvariable=self.var_x, width=6, command=self._emit_prop)
+        sp_x.pack(side=tk.LEFT, padx=(0, 4))
+        sp_x.bind("<Return>", lambda _e: self._emit_prop())
+        sp_y = ttk.Spinbox(xy, from_=0.0, to=100.0, increment=0.1, format="%.1f", textvariable=self.var_y, width=6, command=self._emit_prop)
+        sp_y.pack(side=tk.LEFT)
+        sp_y.bind("<Return>", lambda _e: self._emit_prop())
 
         ttk.Label(t_pos, text="Größe / Dreh°:", style="Card.TLabel").grid(row=1, column=0, sticky=tk.W, pady=2)
         sr = ttk.Frame(t_pos, style="Card.TFrame")
         sr.grid(row=1, column=1, sticky=tk.EW, pady=2)
-        ttk.Spinbox(sr, from_=10, to=260, textvariable=self.var_scale, width=5, command=self._emit_prop).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Spinbox(sr, from_=-180, to=180, textvariable=self.var_rot, width=5, command=self._emit_prop).pack(side=tk.LEFT)
+        sp_s = ttk.Spinbox(sr, from_=10, to=260, textvariable=self.var_scale, width=6, command=self._emit_prop)
+        sp_s.pack(side=tk.LEFT, padx=(0, 4))
+        sp_s.bind("<Return>", lambda _e: self._emit_prop())
+        sp_r = ttk.Spinbox(sr, from_=-180, to=180, textvariable=self.var_rot, width=6, command=self._emit_prop)
+        sp_r.pack(side=tk.LEFT)
+        sp_r.bind("<Return>", lambda _e: self._emit_prop())
 
         fl = ttk.Frame(t_pos, style="Card.TFrame")
-        fl.grid(row=2, column=0, columnspan=2, sticky=tk.EW, pady=4)
-        ttk.Button(fl, text="⇄ Spieg. H", command=on_flip_h).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
-        ttk.Button(fl, text="⇅ Spieg. V", command=on_flip_v).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
-        ttk.Button(fl, text="↻ 90°", command=on_rotate_90).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(2, 0))
+        fl.grid(row=2, column=0, columnspan=2, sticky=tk.EW, pady=3)
+        ttk.Button(fl, text="⇄ Spieg. H", style="Mini.TButton", command=on_flip_h).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
+        ttk.Button(fl, text="⇅ Spieg. V", style="Mini.TButton", command=on_flip_v).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
+        ttk.Button(fl, text="↻ 90°", style="Mini.TButton", command=on_rotate_90).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(2, 0))
 
         al = ttk.Frame(t_pos, style="Card.TFrame")
         al.grid(row=3, column=0, columnspan=2, sticky=tk.EW, pady=2)
         for key, lbl in (("left", "⟸"), ("center_x", "⬌"), ("right", "⟹"), ("top", "⟰"), ("center_y", "⬍"), ("bottom", "⟱")):
-            ttk.Button(al, text=lbl, width=3, command=lambda k=key: on_align(k)).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=1)
+            ttk.Button(al, text=lbl, width=3, style="Mini.TButton", command=lambda k=key: on_align(k)).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=1)
 
-        ttk.Label(t_pos, text="Polaroid / Text:", style="Card.TLabel").grid(row=4, column=0, sticky=tk.W, pady=(4, 2))
-        ent_cap = ttk.Entry(t_pos, textvariable=self.var_caption)
-        ent_cap.grid(row=4, column=1, sticky=tk.EW, pady=(4, 2))
-        ent_cap.bind("<Return>", lambda _e: self._emit_prop())
-        ent_cap.bind("<FocusOut>", lambda _e: self._emit_prop())
+        ttk.Label(t_pos, text="Schriftart:", style="Card.TLabel").grid(row=4, column=0, sticky=tk.W, pady=(3, 2))
+        font_names = list_font_names()
+        cmb_font = ttk.Combobox(t_pos, textvariable=self.var_font_family, values=font_names, state="readonly")
+        cmb_font.grid(row=4, column=1, sticky=tk.EW, pady=(3, 2))
+        cmb_font.bind("<<ComboboxSelected>>", lambda _e: self._emit_prop())
+
+        ttk.Label(t_pos, text="Polaroid / Text:", style="Card.TLabel").grid(row=5, column=0, sticky=tk.W, pady=(2, 2))
+        self.ent_caption = ttk.Entry(t_pos, textvariable=self.var_caption)
+        self.ent_caption.grid(row=5, column=1, sticky=tk.EW, pady=(2, 2))
+        self.ent_caption.bind("<KeyRelease>", lambda _e: self._emit_prop())
+        self.ent_caption.bind("<Return>", lambda _e: self._emit_prop())
+        self.ent_caption.bind("<FocusOut>", lambda _e: self._emit_prop())
         t_pos.columnconfigure(1, weight=1)
 
-        # Tab 2: Effekte & Frame (Transparenz, weiche Kante, Ecken, Rahmen, Glas, Schatten)
+        t_br = ttk.Frame(nb, padding=8, style="Card.TFrame")
+        nb.add(t_br, text="Pinsel")
+
+        ttk.Label(t_br, text="Größe (px):", style="Card.TLabel").grid(row=0, column=0, sticky=tk.W, pady=2)
+        ttk.Scale(t_br, from_=4, to=180, variable=self.var_brush_size).grid(row=0, column=1, sticky=tk.EW, pady=2)
+
+        ttk.Label(t_br, text="Härte (%):", style="Card.TLabel").grid(row=1, column=0, sticky=tk.W, pady=2)
+        ttk.Scale(t_br, from_=0, to=100, variable=self.var_brush_hardness).grid(row=1, column=1, sticky=tk.EW, pady=2)
+
+        ttk.Label(t_br, text="Deckkraft (%):", style="Card.TLabel").grid(row=2, column=0, sticky=tk.W, pady=2)
+        ttk.Scale(t_br, from_=10, to=100, variable=self.var_brush_opacity).grid(row=2, column=1, sticky=tk.EW, pady=2)
+
+        ttk.Label(t_br, text="Ziel-Modus:", style="Card.TLabel").grid(row=3, column=0, sticky=tk.W, pady=3)
+        ttk.Combobox(t_br, textvariable=self.var_brush_target_display, values=target_labels, state="readonly").grid(
+            row=3, column=1, sticky=tk.EW, pady=3
+        )
+
+        bc_row = ttk.Frame(t_br, style="Card.TFrame")
+        bc_row.grid(row=4, column=0, columnspan=2, sticky=tk.EW, pady=(3, 4))
+        self.brush_swatch = tk.Label(bc_row, text="  ", bg="#14b8a6", width=3, relief=tk.SOLID, borderwidth=1)
+        self.brush_swatch.pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Button(bc_row, text="Pinselfarbe…", style="Mini.TButton", command=on_pick_brush_color).pack(
+            side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 4)
+        )
+        ttk.Button(bc_row, text="+ Mal-Ebene", style="Mini.TButton", command=on_add_paint_layer).pack(
+            side=tk.RIGHT, expand=True, fill=tk.X
+        )
+
+        mk_row = ttk.Frame(t_br, style="Card.TFrame")
+        mk_row.grid(row=5, column=0, columnspan=2, sticky=tk.EW, pady=(2, 0))
+        ttk.Button(mk_row, text="+ Maske", style="Mini.TButton", command=on_add_mask).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
+        ttk.Button(mk_row, text="Invert.", style="Mini.TButton", command=on_invert_mask).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
+        ttk.Button(mk_row, text="Maske ✕", style="Mini.TButton", command=on_remove_mask).pack(side=tk.RIGHT, expand=True, fill=tk.X, padx=(2, 0))
+        t_br.columnconfigure(1, weight=1)
+
         t_fx = ttk.Frame(nb, padding=8, style="Card.TFrame")
         nb.add(t_fx, text="Effekte")
 
@@ -145,12 +210,11 @@ class PSRightDock(ttk.Frame):
 
         col_fr = ttk.Frame(t_fx, style="Card.TFrame")
         col_fr.grid(row=5, column=0, columnspan=2, sticky=tk.EW, pady=(4, 0))
-        ttk.Button(col_fr, text="Rahmen", command=on_pick_layer_color).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
-        ttk.Button(col_fr, text="Füllung", command=on_pick_fill_color).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
-        ttk.Button(col_fr, text="🧪", width=3, command=on_pipette_layer_color).pack(side=tk.RIGHT)
+        ttk.Button(col_fr, text="Rahmen", style="Mini.TButton", command=on_pick_layer_color).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
+        ttk.Button(col_fr, text="Füllung", style="Mini.TButton", command=on_pick_fill_color).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
+        ttk.Button(col_fr, text="🧪", width=3, style="Mini.TButton", command=on_pipette_layer_color).pack(side=tk.RIGHT)
         t_fx.columnconfigure(1, weight=1)
 
-        # Tab 3: Farbe (Helligkeit, Kontrast, Sättigung, Filter)
         t_col = ttk.Frame(nb, padding=8, style="Card.TFrame")
         nb.add(t_col, text="Farbe")
 
@@ -173,7 +237,6 @@ class PSRightDock(ttk.Frame):
         )
         t_col.columnconfigure(1, weight=1)
 
-        # Tab 4: Hintergrund & KI-BG
         t_bg = ttk.Frame(nb, padding=8, style="Card.TFrame")
         nb.add(t_bg, text="BG / KI")
 
@@ -186,9 +249,9 @@ class PSRightDock(ttk.Frame):
 
         bg_row = ttk.Frame(t_bg, style="Card.TFrame")
         bg_row.pack(fill=tk.X, pady=(0, 6))
-        ttk.Button(bg_row, text="Farbe…", command=on_pick_bg_color).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
-        ttk.Button(bg_row, text="🏁 Transp.", command=on_toggle_bg_transparent).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
-        ttk.Button(bg_row, text="🧪", width=3, command=on_pipette_bg_color).pack(side=tk.RIGHT)
+        ttk.Button(bg_row, text="Farbe…", style="Mini.TButton", command=on_pick_bg_color).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
+        ttk.Button(bg_row, text="🏁 Transp.", style="Mini.TButton", command=on_toggle_bg_transparent).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
+        ttk.Button(bg_row, text="🧪", width=3, style="Mini.TButton", command=on_pipette_bg_color).pack(side=tk.RIGHT)
 
         self.var_provider_display = tk.StringVar(value="")
         self.var_bg_preset = tk.StringVar(value="Sanftes Aquarell")
@@ -205,9 +268,8 @@ class PSRightDock(ttk.Frame):
         ai_btns.pack(fill=tk.X)
         self.btn_ai_bg = ttk.Button(ai_btns, text="✦ KI-BG", style="Accent.TButton", command=self._emit_ai_bg)
         self.btn_ai_bg.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
-        ttk.Button(ai_btns, text="Reset", command=on_clear_ai_bg).pack(side=tk.RIGHT)
+        ttk.Button(ai_btns, text="Reset", style="Mini.TButton", command=on_clear_ai_bg).pack(side=tk.RIGHT)
 
-        # --- UNTERER BEREICH: Klassisches Photoshop-Ebenen-Panel ---
         lf_layers = ttk.LabelFrame(self, text="Ebenen (Layers)", padding=8)
         lf_layers.pack(fill=tk.BOTH, expand=True)
 
@@ -235,21 +297,33 @@ class PSRightDock(ttk.Frame):
         self.lst_layers.pack(fill=tk.BOTH, expand=True, pady=(0, 6))
         self.lst_layers.bind("<<ListboxSelect>>", self._handle_list_select)
 
-        # Mini-Fußleiste (2 Zeilen kompakt, damit alles beschriftet & gut klickbar bleibt)
         m1 = ttk.Frame(lf_layers, style="Card.TFrame")
         m1.pack(fill=tk.X, pady=(0, 3))
-        ttk.Button(m1, text="+Foto", command=on_add_photos).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
-        ttk.Button(m1, text="+Leere", command=on_add_empty).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
-        ttk.Button(m1, text="+Text", command=on_add_text).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
-        ttk.Button(m1, text="⧉Dupl.", command=on_duplicate_layer).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(2, 0))
+        for col_i in range(4):
+            m1.columnconfigure(col_i, weight=1, uniform="m1btns")
+        ttk.Button(m1, text="+Foto", style="Mini.TButton", command=on_add_photos).grid(row=0, column=0, sticky=tk.EW, padx=(0, 2))
+        ttk.Button(m1, text="+Leere", style="Mini.TButton", command=on_add_empty).grid(row=0, column=1, sticky=tk.EW, padx=2)
+        ttk.Button(m1, text="+Text", style="Mini.TButton", command=on_add_text).grid(row=0, column=2, sticky=tk.EW, padx=2)
+        ttk.Button(m1, text="⧉Dupl.", style="Mini.TButton", command=on_duplicate_layer).grid(row=0, column=3, sticky=tk.EW, padx=(2, 0))
 
         m2 = ttk.Frame(lf_layers, style="Card.TFrame")
         m2.pack(fill=tk.X)
-        ttk.Button(m2, text="👁", width=3, command=on_toggle_vis).pack(side=tk.LEFT, padx=(0, 2))
-        ttk.Button(m2, text="🔒", width=3, command=on_toggle_lock).pack(side=tk.LEFT, padx=2)
-        ttk.Button(m2, text="▲", width=3, command=lambda: on_move_layer(1)).pack(side=tk.LEFT, padx=2)
-        ttk.Button(m2, text="▼", width=3, command=lambda: on_move_layer(-1)).pack(side=tk.LEFT, padx=2)
+        ttk.Button(m2, text="👁", width=3, style="Mini.TButton", command=on_toggle_vis).pack(side=tk.LEFT, padx=(0, 2))
+        ttk.Button(m2, text="🔒", width=3, style="Mini.TButton", command=on_toggle_lock).pack(side=tk.LEFT, padx=2)
+        ttk.Button(m2, text="▲", width=3, style="Mini.TButton", command=lambda: on_move_layer(1)).pack(side=tk.LEFT, padx=2)
+        ttk.Button(m2, text="▼", width=3, style="Mini.TButton", command=lambda: on_move_layer(-1)).pack(side=tk.LEFT, padx=2)
+        ttk.Button(m2, text="🎭", width=3, style="Mini.TButton", command=on_add_mask).pack(side=tk.LEFT, padx=2)
         ttk.Button(m2, text="🗑", width=3, style="Danger.TButton", command=on_delete_layer).pack(side=tk.RIGHT)
+
+    def current_brush_target(self) -> str:
+        return self.var_brush_target_display.get().split("|", 1)[0].strip()
+
+    def set_brush_color(self, hex_color: str) -> None:
+        self.var_brush_color.set(hex_color)
+        try:
+            self.brush_swatch.configure(bg=hex_color)
+        except tk.TclError:
+            pass
 
     def _reset_color_sliders(self) -> None:
         self.var_brightness.set(100)
@@ -297,8 +371,18 @@ class PSRightDock(ttk.Frame):
             lay = layers[real_idx]
             eye = "👁" if lay.visible else "—"
             lck = "🔒" if lay.locked else " "
-            icon = "T" if lay.kind == "text" else ("⬜" if lay.kind == "empty" else ("✂" if lay.processed_path else "🖼"))
-            self.lst_layers.insert(tk.END, f" {eye}{lck} [{icon}] {lay.name}")
+            msk = "🎭" if (lay.mask_path and lay.mask_path.exists()) else ""
+            if lay.kind == "text":
+                icon = "T"
+            elif lay.kind == "empty":
+                icon = "⬜"
+            elif lay.kind == "paint":
+                icon = "🖌"
+            elif lay.processed_path:
+                icon = "✂"
+            else:
+                icon = "🖼"
+            self.lst_layers.insert(tk.END, f" {eye}{lck} [{icon}{msk}] {lay.name}")
         if selected_idx is not None and 0 <= selected_idx < len(layers):
             self.lst_layers.selection_set(len(layers) - 1 - selected_idx)
 
@@ -309,11 +393,12 @@ class PSRightDock(ttk.Frame):
         try:
             self.var_opacity.set(int(lay.opacity * 100))
             self.var_blend.set(lay.blend_mode)
-            self.var_x.set(int(lay.x_rel * 100))
-            self.var_y.set(int(lay.y_rel * 100))
+            self.var_x.set(round(lay.x_rel * 100.0, 1))
+            self.var_y.set(round(lay.y_rel * 100.0, 1))
             self.var_scale.set(int(lay.font_size) if lay.kind == "text" else int(lay.width_rel * 100))
             self.var_rot.set(int(lay.rotation))
             self.var_caption.set(lay.text if lay.kind == "text" else lay.polaroid_caption)
+            self.var_font_family.set(lay.font_family or DEFAULT_FONT_LABEL)
 
             self.var_frame_style.set("polaroid" if lay.polaroid_style else lay.frame_style)
             self.var_border.set(int(lay.border_px))
@@ -333,10 +418,15 @@ class PSRightDock(ttk.Frame):
     def write_to_layer(self, lay: Layer) -> None:
         lay.opacity = max(0.0, min(1.0, self.var_opacity.get() / 100.0))
         lay.blend_mode = self.var_blend.get()
-        lay.x_rel = max(0.0, min(1.0, self.var_x.get() / 100.0))
-        lay.y_rel = max(0.0, min(1.0, self.var_y.get() / 100.0))
+        try:
+            lay.x_rel = max(0.0, min(1.0, float(self.var_x.get()) / 100.0))
+            lay.y_rel = max(0.0, min(1.0, float(self.var_y.get()) / 100.0))
+        except tk.TclError:
+            pass
         if lay.kind == "text":
             lay.font_size = max(12, min(260, int(self.var_scale.get())))
+            ff = self.var_font_family.get()
+            lay.font_family = "" if ff == DEFAULT_FONT_LABEL else ff
         else:
             new_w = max(0.06, min(1.5, self.var_scale.get() / 100.0))
             if lay.height_rel is not None and lay.width_rel > 0.01:

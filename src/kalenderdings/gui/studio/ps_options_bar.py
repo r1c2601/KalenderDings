@@ -10,11 +10,14 @@ from kalenderdings.gui.theme import PALETTE
 
 
 class PSOptionsBar(tk.Frame):
-    """Horizontale Photoshop-Optionsleiste oben: Werkzeug-Badge, Studio-Vorlagen, Layouts, Zoom, Raster, Undo/Redo, Vollbild, ⚙."""
+    """Horizontale Photoshop-Optionsleiste oben: Datei (.kdsd/Export), Werkzeug-Badge, Vorlagen, Raster, Zoom, Undo/Redo, F11, ⚙."""
 
     def __init__(
         self,
         parent: tk.Misc,
+        on_save_kdsd: Callable[[], None],
+        on_load_kdsd: Callable[[], None],
+        on_export_flat: Callable[[], None],
         on_apply_template: Callable[[str], None],
         on_apply_layout: Callable[[str], None],
         on_zoom_change: Callable[[str], None],
@@ -41,6 +44,34 @@ class PSOptionsBar(tk.Frame):
         self.var_zoom = tk.StringVar(value="Einpassen")
         self.var_grid = tk.BooleanVar(value=False)
 
+        file_mb = tk.Menubutton(
+            self,
+            text="📁 Datei ▾",
+            bg="#1f2937",
+            fg=PALETTE["fg_primary"],
+            activebackground=PALETTE["teal"],
+            activeforeground="#061316",
+            relief=tk.FLAT,
+            padx=8,
+            pady=3,
+            font=("Segoe UI", 8, "bold"),
+            cursor="hand2",
+        )
+        file_menu = tk.Menu(
+            file_mb,
+            tearoff=False,
+            bg=PALETTE["bg_card"],
+            fg=PALETTE["fg_primary"],
+            activebackground=PALETTE["teal"],
+            activeforeground="#061316",
+        )
+        file_menu.add_command(label="💾 Als Studio-Datei speichern (.kdsd)…", command=on_save_kdsd)
+        file_menu.add_command(label="📂 Studio-Datei öffnen (.kdsd)…", command=on_load_kdsd)
+        file_menu.add_separator()
+        file_menu.add_command(label="🖼 Flach exportieren (.png / .jpg / .webp / .pdf)…", command=on_export_flat)
+        file_mb.configure(menu=file_menu)
+        file_mb.pack(side=tk.LEFT, padx=(0, 6))
+
         tk.Label(
             self,
             textvariable=self.var_tool_badge,
@@ -49,33 +80,30 @@ class PSOptionsBar(tk.Frame):
             font=("Segoe UI", 8, "bold"),
             padx=7,
             pady=2,
-        ).pack(side=tk.LEFT, padx=(0, 8))
+        ).pack(side=tk.LEFT, padx=(0, 6))
 
-        # 1-Klick Studio-Vorlagen
         tk.Label(self, text="Vorlage:", bg=PALETTE["bg_card"], fg=PALETTE["fg_secondary"], font=("Segoe UI", 8)).pack(
             side=tk.LEFT, padx=(0, 3)
         )
         tpl_labels = [f"{k} | {v}" for k, v in STUDIO_TEMPLATES.items()]
         self.var_tpl_display = tk.StringVar(value=tpl_labels[0])
         ttk.Combobox(
-            self, textvariable=self.var_tpl_display, values=tpl_labels, state="readonly", width=20
+            self, textvariable=self.var_tpl_display, values=tpl_labels, state="readonly", width=18
         ).pack(side=tk.LEFT, padx=(0, 3))
         ttk.Button(self, text="Starten", style="Coral.TButton", command=self._emit_template).pack(
             side=tk.LEFT, padx=(0, 6)
         )
 
-        # Layout-Preset
         tk.Label(self, text="Raster:", bg=PALETTE["bg_card"], fg=PALETTE["fg_secondary"], font=("Segoe UI", 8)).pack(
             side=tk.LEFT, padx=(0, 3)
         )
         lay_labels = [f"{k} | {v}" for k, v in COLLAGE_LAYOUTS.items()]
         self.var_layout_display = tk.StringVar(value=lay_labels[0])
         ttk.Combobox(
-            self, textvariable=self.var_layout_display, values=lay_labels, state="readonly", width=16
+            self, textvariable=self.var_layout_display, values=lay_labels, state="readonly", width=14
         ).pack(side=tk.LEFT, padx=(0, 3))
         ttk.Button(self, text="OK", width=3, command=self._emit_layout).pack(side=tk.LEFT, padx=(0, 6))
 
-        # Zoom & Hilfslinien
         cmb_z = ttk.Combobox(
             self,
             textvariable=self.var_zoom,
@@ -90,7 +118,6 @@ class PSOptionsBar(tk.Frame):
             self, text="Hilfslinien", variable=self.var_grid, command=lambda: self.on_grid_toggle(self.var_grid.get())
         ).pack(side=tk.LEFT, padx=(0, 6))
 
-        # Rechts: ⚙, Vollbild, Redo, Undo
         ttk.Button(self, text="⚙", style="Gear.TButton", width=3, command=on_open_settings).pack(
             side=tk.RIGHT, padx=(4, 0)
         )

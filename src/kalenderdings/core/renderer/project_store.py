@@ -76,6 +76,8 @@ class StudioProjectStore:
             "kind": lay.kind,
             "image_path": str(lay.image_path) if lay.image_path else None,
             "processed_path": str(lay.processed_path) if lay.processed_path else None,
+            "mask_path": str(lay.mask_path) if lay.mask_path else None,
+            "paint_path": str(lay.paint_path) if lay.paint_path else None,
             "visible": lay.visible,
             "locked": lay.locked,
             "opacity": lay.opacity,
@@ -108,6 +110,7 @@ class StudioProjectStore:
             "text": lay.text,
             "text_color": lay.text_color,
             "font_size": lay.font_size,
+            "font_family": lay.font_family,
         }
 
     @staticmethod
@@ -116,6 +119,12 @@ class StudioProjectStore:
         proc_p = Path(d["processed_path"]) if d.get("processed_path") else None
         if proc_p and not proc_p.exists():
             proc_p = None
+        mask_p = Path(d["mask_path"]) if d.get("mask_path") else None
+        if mask_p and not mask_p.exists():
+            mask_p = None
+        paint_p = Path(d["paint_path"]) if d.get("paint_path") else None
+        if paint_p and not paint_p.exists():
+            paint_p = None
         cb_raw = d.get("crop_box", [0.0, 0.0, 1.0, 1.0])
         cb = (float(cb_raw[0]), float(cb_raw[1]), float(cb_raw[2]), float(cb_raw[3]))
         return Layer(
@@ -124,6 +133,8 @@ class StudioProjectStore:
             kind=str(d.get("kind", "image")),
             image_path=img_p,
             processed_path=proc_p,
+            mask_path=mask_p,
+            paint_path=paint_p,
             visible=bool(d.get("visible", True)),
             locked=bool(d.get("locked", False)),
             opacity=float(d.get("opacity", 1.0)),
@@ -156,4 +167,5 @@ class StudioProjectStore:
             text=str(d.get("text", "")),
             text_color=str(d.get("text_color", "#ffffff")),
             font_size=int(d.get("font_size", 44)),
+            font_family=str(d.get("font_family", "")),
         )

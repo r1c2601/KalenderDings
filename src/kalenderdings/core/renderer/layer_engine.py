@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
+from kalenderdings.core.renderer.font_catalog import load_font_by_name
 from kalenderdings.core.renderer.textures import generate_checkerboard, generate_texture
 
 BLEND_MODES: dict[str, str] = {
@@ -42,10 +43,12 @@ CROP_RATIOS: dict[str, float | None] = {
 @dataclass
 class Layer:
     name: str
-    kind: str = "image"  # "image" | "text" | "empty"
+    kind: str = "image"  # "image" | "text" | "empty" | "paint"
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
     image_path: Path | None = None
     processed_path: Path | None = None
+    mask_path: Path | None = None
+    paint_path: Path | None = None
     visible: bool = True
     locked: bool = False
     opacity: float = 1.0
@@ -78,6 +81,7 @@ class Layer:
     text: str = ""
     text_color: str = "#ffffff"
     font_size: int = 44
+    font_family: str = ""
 
     def active_image_path(self) -> Path | None:
         if self.processed_path and self.processed_path.exists():
@@ -110,18 +114,24 @@ def _hex_to_rgb(color: str) -> tuple[int, int, int]:
         return (255, 255, 255)
 
 
-def _load_font(size: int) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
-    for candidate in (
-        "segoeui.ttf",
-        "arial.ttf",
-        "DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    ):
-        try:
-            return ImageFont.truetype(candidate, max(10, size))
-        except OSError:
-            continue
-    return ImageFont.load_default()
+def _load_font(size: int, font_family: str = "") -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
+    return load_font_by_name(font_family, size)
+
+
+def _apply_layer_mask(card: Image.Image, mask_path: Path | None) -> Image.Image:
+    if mask_path is None or not mask_path.exists():
+        return card
+    try:
+        with Image.open(mask_path) as raw_m:
+            mask = raw_m.convert("L")
+        if mask.size != card.size:
+            mask = mask.resize(card.size, Image.Resampling.BILINEAR)
+        out = card.copy()
+        existing_a = out.getchannel("A")
+        out.putalpha(ImageChops.multiply(existing_a, mask))
+        return out
+    except OSError:
+        return card
 
 
 def _apply_blend(base_rgb: Image.Image, top_rgb: Image.Image, mode: str) -> Image.Image:
@@ -332,6 +342,23 @@ class LayerEngine:
     def _render_single_layer(
         layer: Layer, canvas_w: int, canvas_h: int, scale: float
     ) -> tuple[Image.Image, int, int] | None:
+        # 0. MAL-EBENE (Transparente RGBA-Pinsel-Ebene)
+        if layer.kind == "paint":
+            if layer.paint_path is None or not layer.paint_path.exists():
+                return None
+            tw = max(24, int(canvas_w * layer.width_rel))
+            th = max(24, int(canvas_h * (layer.height_rel if layer.height_rel is not None else 1.0)))
+            with Image.open(layer.paint_path) as raw_p:
+                card = raw_p.convert("RGBA")
+            if card.size != (tw, th):
+                card = card.resize((tw, th), Image.Resampling.LANCZOS)
+            card = _apply_layer_mask(card, layer.mask_path)
+            if abs(layer.rotation) > 0.1:
+                card = card.rotate(layer.rotation, resample=Image.Resampling.BICUBIC, expand=True)
+            dx = int(canvas_w * layer.x_rel - card.width / 2)
+            dy = int(canvas_h * layer.y_rel - card.height / 2)
+            return card, dx, dy
+
         # 1. LEERE EBENE (Transparenter Frame / Bauchbinde / Glas-Karte / Farb-Overlay)
         if layer.kind == "empty":
             tw = max(24, int(canvas_w * layer.width_rel))
@@ -375,6 +402,7 @@ class LayerEngine:
 
             if layer.feather_px > 0:
                 card = _apply_rounded_and_feather(card, 0, int(layer.feather_px * scale))
+            card = _apply_layer_mask(card, layer.mask_path)
             if abs(layer.rotation) > 0.1:
                 card = card.rotate(layer.rotation, resample=Image.Resampling.BICUBIC, expand=True)
             dx = int(canvas_w * layer.x_rel - card.width / 2)
@@ -385,7 +413,7 @@ class LayerEngine:
         if layer.kind == "text":
             if not layer.text.strip():
                 return None
-            font = _load_font(max(12, int(layer.font_size * scale)))
+            font = _load_font(max(12, int(layer.font_size * scale)), layer.font_family)
             tmp = Image.new("RGBA", (canvas_w, canvas_h), (0, 0, 0, 0))
             draw = ImageDraw.Draw(tmp)
             bbox = draw.textbbox((0, 0), layer.text, font=font)
@@ -397,6 +425,7 @@ class LayerEngine:
                 sa = max(30, min(255, int(layer.shadow_opacity * 255)))
                 cdraw.text((12, 12), layer.text, font=font, fill=(0, 0, 0, sa))
             cdraw.text((10, 10), layer.text, font=font, fill=layer.text_color)
+            card = _apply_layer_mask(card, layer.mask_path)
             if abs(layer.rotation) > 0.1:
                 card = card.rotate(layer.rotation, resample=Image.Resampling.BICUBIC, expand=True)
             dx = int(canvas_w * layer.x_rel - card.width / 2)
@@ -502,6 +531,7 @@ class LayerEngine:
         # Abgerundete Ecken & weiche Kanten (Transparenz-Effekt)
         if not is_cutout and (rad_px > 0 or feather_px > 0):
             card = _apply_rounded_and_feather(card, rad_px, feather_px)
+        card = _apply_layer_mask(card, layer.mask_path)
 
         if layer.shadow and not is_cutout and feather_px == 0:
             blur_r = max(2, int(layer.shadow_blur * scale))

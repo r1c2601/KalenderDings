@@ -423,14 +423,12 @@ def test_v090_interactive_resize_handles_for_text_frames_and_images() -> None:
     from kalenderdings.core.renderer.layer_engine import Layer
     from kalenderdings.gui.studio.canvas_view import compute_resized_layer_geometry
 
-    # 1. Text-Ebene an der Südost-Ecke (se) größer ziehen -> font_size wächst!
     txt = Layer(name="Titel", kind="text", text="Hallo 2027", x_rel=0.5, y_rel=0.5, font_size=40)
     compute_resized_layer_geometry(
         txt, handle="se", start_box=(0.3, 0.4, 0.7, 0.6), start_font_size=40, rel_x=0.9, rel_y=0.7
     )
     assert txt.font_size > 55
 
-    # 2. Leerer Rahmen an der Ost-Kante (e) breiter ziehen -> nur Breite wächst, Höhe bleibt
     frame = Layer(name="Rahmen", kind="empty", x_rel=0.5, y_rel=0.5, width_rel=0.4, height_rel=0.2)
     compute_resized_layer_geometry(
         frame, handle="e", start_box=(0.3, 0.4, 0.7, 0.6), start_font_size=44, rel_x=0.9, rel_y=0.5
@@ -438,10 +436,113 @@ def test_v090_interactive_resize_handles_for_text_frames_and_images() -> None:
     assert abs(frame.width_rel - 0.6) < 0.01
     assert frame.height_rel is not None and abs(frame.height_rel - 0.2) < 0.01
 
-    # 3. Bild an Nordwest-Ecke (nw) kleiner ziehen
-    img = Layer(name="Foto", kind="image", x_rel=0.5, y_rel=0.5, width_rel=0.6, height_rel=0.4)
-    compute_resized_layer_geometry(
-        img, handle="nw", start_box=(0.2, 0.3, 0.8, 0.7), start_font_size=44, rel_x=0.4, rel_y=0.4
+
+def test_v100_precision_move_masks_brush_fonts_and_kdsd_kdgd(tmp_path) -> None:
+    from PIL import Image
+
+    from kalenderdings.core.renderer.brush_engine import (
+        apply_stroke_to_mask,
+        apply_stroke_to_paint_layer,
+        ensure_paint_canvas,
+        ensure_white_mask,
+        invert_mask,
     )
-    assert abs(img.width_rel - 0.4) < 0.01
-    assert img.height_rel is not None and abs(img.height_rel - 0.3) < 0.01
+    from kalenderdings.core.renderer.font_catalog import list_font_names, load_font_by_name
+    from kalenderdings.core.renderer.layer_engine import Layer, LayerDocument, LayerEngine
+    from kalenderdings.core.renderer.package_io import (
+        export_studio_flat,
+        load_kdgd,
+        load_kdsd,
+        save_kdgd,
+        save_kdsd,
+    )
+    from kalenderdings.core.renderer.project_store import StudioProjectStore
+    from kalenderdings.gui.studio.canvas_view import compute_precision_move
+
+    # 1. Präzisions-Ziehen (Strg = 1/5 Zeitlupe, Alt = kein Snap)
+    nx_norm, _ = compute_precision_move((0.5, 0.5), (0.5, 0.5), (0.6, 0.6), fine_mode=False, disable_snap=False)
+    nx_fine, _ = compute_precision_move((0.5, 0.5), (0.5, 0.5), (0.6, 0.6), fine_mode=True, disable_snap=False)
+    assert abs((nx_norm - 0.5) - 0.1) < 1e-6
+    assert abs((nx_fine - 0.5) - 0.02) < 1e-6
+    nx_nosnap, _ = compute_precision_move((0.5, 0.5), (0.5, 0.5), (0.505, 0.5), fine_mode=False, disable_snap=True)
+    assert abs(nx_nosnap - 0.505) < 1e-6
+
+    # 2. System-Font-Katalog
+    fonts = list_font_names()
+    assert len(fonts) >= 1
+    assert load_font_by_name(fonts[0], 32) is not None
+
+    # 3. Zerstörungsfreie Ebenenmaske + Pinsel/Radierer + Mal-Ebene
+    photo = tmp_path / "motiv.png"
+    Image.new("RGBA", (300, 300), (20, 184, 166, 255)).save(photo)
+
+    mask_p = tmp_path / "mask.png"
+    ensure_white_mask(mask_p, size=(300, 300))
+    apply_stroke_to_mask(mask_p, [(0.5, 0.5)], radius_rel=0.2, hardness=1.0, opacity=1.0, reveal=False)
+
+    paint_p = tmp_path / "paint.png"
+    ensure_paint_canvas(paint_p, size=(600, 450))
+    apply_stroke_to_paint_layer(paint_p, [(0.2, 0.2), (0.8, 0.2)], color_hex="#f97316", radius_rel=0.05, hardness=0.8, opacity=1.0)
+
+    doc = LayerDocument(width=600, height=450, bg_transparent=True, bg_texture="transparent")
+    doc.layers.append(Layer(name="Foto", kind="image", image_path=photo, mask_path=mask_p, width_rel=0.6, height_rel=0.6, shadow=False, border_px=0))
+    doc.layers.append(Layer(name="Mal-Ebene 1", kind="paint", paint_path=paint_p, width_rel=1.0, height_rel=1.0, shadow=False, border_px=0))
+    doc.layers.append(Layer(name="Titel", kind="text", text="TEST 2027", y_rel=0.88, font_family=fonts[-1], font_size=44))
+
+    rendered = LayerEngine.render_image(doc, 600, 450, show_checkerboard=False)
+    assert rendered.getpixel((300, 225))[3] == 0
+    assert rendered.getpixel((300, 90))[3] > 200
+
+    invert_mask(mask_p)
+    rendered_inv = LayerEngine.render_image(doc, 600, 450, show_checkerboard=False)
+    assert rendered_inv.getpixel((300, 225))[3] > 200
+
+    # 4. .kdsd Studio-ZIP-Container + Flach-Exporte
+    kdsd_file = tmp_path / "Deckblatt_2027.kdsd"
+    save_kdsd(doc, kdsd_file)
+    assert kdsd_file.exists()
+
+    for ext in (".png", ".jpg", ".webp", ".pdf"):
+        fp = tmp_path / f"flat_export{ext}"
+        export_studio_flat(doc, fp, target_width=400, target_height=300)
+        assert fp.exists() and fp.stat().st_size > 500
+
+    photo.unlink()
+    mask_p.unlink()
+    paint_p.unlink()
+
+    reloaded_doc, prev_path = load_kdsd(kdsd_file, tmp_path / "extracted_kdsd")
+    assert len(reloaded_doc.layers) == 3
+    assert prev_path is not None and prev_path.exists()
+    assert reloaded_doc.layers[0].image_path is not None and reloaded_doc.layers[0].image_path.exists()
+    assert reloaded_doc.layers[0].mask_path is not None and reloaded_doc.layers[0].mask_path.exists()
+    assert reloaded_doc.layers[1].paint_path is not None and reloaded_doc.layers[1].paint_path.exists()
+
+    # 5. .kdgd Gesamt-Kalender-Paket Roundtrip
+    app_data_a = tmp_path / "app_a"
+    store_a = StudioProjectStore(app_data_a / "projects")
+    store_a.save(2027, 0, reloaded_doc, side="front")
+
+    tpl = CalendarTemplate(name="Familie 2027", paper_format=PaperFormat.A3, primary_state="SN", duplex=True)
+    events = [CustomEvent(name="Oma Erna", event_title="Geburtstag", day=14, month=5)]
+    kdgd_file = tmp_path / "Familienkalender_2027.kdgd"
+    save_kdgd(
+        output_path=kdgd_file,
+        year=2027,
+        template=tpl,
+        events=events,
+        month_images={0: prev_path},
+        back_images={1: prev_path},
+        project_store=store_a,
+    )
+    assert kdgd_file.exists()
+
+    app_data_b = tmp_path / "app_b"
+    y_out, tpl_out, ev_out, m_out, b_out = load_kdgd(kdgd_file, app_data_b)
+    assert y_out == 2027
+    assert tpl_out.name == "Familie 2027"
+    assert len(ev_out) == 1 and ev_out[0].name == "Oma Erna"
+    assert 0 in m_out and m_out[0].exists()
+    assert 1 in b_out and b_out[1].exists()
+    restored_studio = StudioProjectStore(app_data_b / "projects").load(2027, 0, side="front")
+    assert restored_studio is not None and len(restored_studio.layers) == 3

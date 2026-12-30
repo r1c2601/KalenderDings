@@ -29,7 +29,6 @@ def compute_resized_layer_geometry(
     rel_x: float,
     rel_y: float,
 ) -> None:
-    """Berechnet neue Position/Größe (und bei Text die font_size) beim Ziehen an einem der 8 Anfasser."""
     x0, y0, x1, y1 = start_box
     nx0, ny0, nx1, ny1 = x0, y0, x1, y1
     min_w = 0.06
@@ -49,7 +48,6 @@ def compute_resized_layer_geometry(
     old_w = max(0.01, x1 - x0)
     old_h = max(0.01, y1 - y0)
 
-    # Bei Text-Ebenen skaliert das Ziehen direkt die Schriftgröße (font_size) + Breite
     if lay.kind == "text":
         if handle in ("n", "s"):
             ratio = new_h / old_h
@@ -63,9 +61,6 @@ def compute_resized_layer_geometry(
         lay.y_rel = max(0.0, min(1.0, (ny0 + ny1) / 2.0))
         return
 
-    # Bei Bildern & leeren Rahmen:
-    # - Ecken (nw, ne, se, sw): ziehen Breite & Höhe (bei Polaroid bleibt Höhe proportional)
-    # - Kanten (n, s, e, w): ziehen gezielt nur Breite oder Höhe
     lay.x_rel = max(0.0, min(1.0, (nx0 + nx1) / 2.0))
     lay.y_rel = max(0.0, min(1.0, (ny0 + ny1) / 2.0))
     lay.width_rel = max(0.06, min(1.5, new_w))
@@ -75,9 +70,27 @@ def compute_resized_layer_geometry(
         lay.height_rel = max(0.05, min(1.5, new_h))
 
 
-class StudioCanvasView(ttk.LabelFrame):
-    """Interaktive Arbeitsfläche: Drag & Drop, 8 echte Zieh-Anfasser (Ecken & Kanten), Mausrad-Zoom/Drehung & Hilfslinien."""
+def compute_precision_move(
+    start_pos: tuple[float, float],
+    start_mouse: tuple[float, float],
+    cur_mouse: tuple[float, float],
+    fine_mode: bool = False,
+    disable_snap: bool = False,
+) -> tuple[float, float]:
+    factor = 0.2 if fine_mode else 1.0
+    dx = (cur_mouse[0] - start_mouse[0]) * factor
+    dy = (cur_mouse[1] - start_mouse[1]) * factor
+    nx = max(0.0, min(1.0, start_pos[0] + dx))
+    ny = max(0.0, min(1.0, start_pos[1] + dy))
+    if not disable_snap and not fine_mode:
+        if abs(nx - 0.5) < 0.012:
+            nx = 0.5
+        if abs(ny - 0.5) < 0.012:
+            ny = 0.5
+    return nx, ny
 
+
+class StudioCanvasView(ttk.LabelFrame):
     def __init__(
         self,
         parent: tk.Misc,
@@ -87,10 +100,13 @@ class StudioCanvasView(ttk.LabelFrame):
         on_before_change: Callable[[], None],
         on_layer_changed: Callable[[], None],
         on_tool_click: Callable[[str, float, float, str | None], None],
+        on_brush_stroke: Callable[[str, list[tuple[float, float]]], None] | None = None,
+        on_edit_text_layer: Callable[[int], None] | None = None,
+        get_brush_preview: Callable[[], tuple[int, str]] | None = None,
     ) -> None:
         super().__init__(
             parent,
-            text="Arbeitsfläche (Anfasser ziehen = Größe • Fläche ziehen = Schieben • Shift+Rad = Drehen)",
+            text="Arbeitsfläche (Anfasser = Größe • Ziehen = Schieben • Strg = Feinmodus • Alt = ohne Snap • Pfeile = 1px)",
             padding=8,
         )
         self.get_doc = get_doc
@@ -99,21 +115,28 @@ class StudioCanvasView(ttk.LabelFrame):
         self.on_before_change = on_before_change
         self.on_layer_changed = on_layer_changed
         self.on_tool_click = on_tool_click
+        self.on_brush_stroke = on_brush_stroke
+        self.on_edit_text_layer = on_edit_text_layer
+        self.get_brush_preview = get_brush_preview
 
         self._preview_pil: Image.Image | None = None
         self._preview_photo: ImageTk.PhotoImage | None = None
         self._preview_rect: tuple[int, int, int, int] = (0, 0, 1, 1)
         self._active_tool: str = "select"
-        self._zoom_factor: float | None = None  # None = Einpassen
+        self._zoom_factor: float | None = None
         self._show_grid: bool = False
 
-        self._drag_mode: str | None = None  # None | "move" | "resize"
-        self._drag_handle: str | None = None  # "nw", "n", "ne", "e", "se", "s", "sw", "w"
+        self._drag_mode: str | None = None
+        self._drag_handle: str | None = None
         self._drag_start_box: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
         self._drag_start_font_size: int = 44
-        self._drag_offset: tuple[float, float] = (0.0, 0.0)
+        self._drag_start_pos: tuple[float, float] = (0.5, 0.5)
+        self._drag_start_mouse: tuple[float, float] = (0.5, 0.5)
         self._drag_snapshot_taken: bool = False
         self._handle_positions: dict[str, tuple[float, float]] = {}
+
+        self._stroke_points_rel: list[tuple[float, float]] = []
+        self._stroke_last_px: tuple[float, float] | None = None
 
         self.canvas = tk.Canvas(self, bg="#0b0f15", highlightthickness=0)
         self.canvas.pack(fill=tk.BOTH, expand=True)
@@ -121,6 +144,7 @@ class StudioCanvasView(ttk.LabelFrame):
         self.canvas.bind("<Configure>", lambda _e: self.refresh())
         self.canvas.bind("<Motion>", self._on_motion)
         self.canvas.bind("<ButtonPress-1>", self._on_press)
+        self.canvas.bind("<Double-Button-1>", self._on_double_click)
         self.canvas.bind("<B1-Motion>", self._on_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
         self.canvas.bind("<MouseWheel>", self._on_wheel)
@@ -144,7 +168,12 @@ class StudioCanvasView(ttk.LabelFrame):
 
     def set_tool(self, tool: str) -> None:
         self._active_tool = tool
-        self._safe_set_cursor("crosshair" if tool != "select" else "")
+        if tool in ("brush", "eraser"):
+            self._safe_set_cursor("circle")
+        elif tool != "select":
+            self._safe_set_cursor("crosshair")
+        else:
+            self._safe_set_cursor("")
 
     def set_zoom(self, zoom_label: str) -> None:
         if zoom_label == "Einpassen":
@@ -164,7 +193,7 @@ class StudioCanvasView(ttk.LabelFrame):
         rx0, ry0, rw, rh = self._preview_rect
         return (x - rx0) / max(float(rw), 1.0), (y - ry0) / max(float(rh), 1.0)
 
-    def _layer_box_rel(self, lay: Layer) -> tuple[float, float, float, float]:
+    def layer_box_rel(self, lay: Layer) -> tuple[float, float, float, float]:
         w = max(0.06, lay.width_rel)
         if lay.kind == "text":
             doc = self.get_doc()
@@ -172,6 +201,8 @@ class StudioCanvasView(ttk.LabelFrame):
             est_h = max(0.06, min(0.60, (lay.font_size * 1.35 + 24) / max(float(doc.height), 1.0)))
             w = max(w * 0.5, est_w)
             h = est_h
+        elif lay.kind == "paint":
+            h = lay.height_rel if lay.height_rel is not None else 1.0
         elif lay.height_rel is not None:
             h = max(0.05, lay.height_rel)
         elif lay.kind == "empty":
@@ -186,13 +217,21 @@ class StudioCanvasView(ttk.LabelFrame):
                 return name
         return None
 
-    def _hit_test(self, rel_x: float, rel_y: float) -> int | None:
+    def _hit_test(self, rel_x: float, rel_y: float, prefer_selected: bool = True) -> int | None:
         doc = self.get_doc()
+        if prefer_selected:
+            sel = self.get_selected_idx()
+            if sel is not None and 0 <= sel < len(doc.layers):
+                lay = doc.layers[sel]
+                if lay.visible:
+                    x0, y0, x1, y1 = self.layer_box_rel(lay)
+                    if x0 <= rel_x <= x1 and y0 <= rel_y <= y1:
+                        return sel
         for idx in range(len(doc.layers) - 1, -1, -1):
             lay = doc.layers[idx]
             if not lay.visible:
                 continue
-            x0, y0, x1, y1 = self._layer_box_rel(lay)
+            x0, y0, x1, y1 = self.layer_box_rel(lay)
             if x0 <= rel_x <= x1 and y0 <= rel_y <= y1:
                 return idx
         return None
@@ -206,15 +245,41 @@ class StudioCanvasView(ttk.LabelFrame):
             return
         if self._preview_pil is not None:
             rel_x, rel_y = self._canvas_to_rel(event.x, event.y)
-            if self._hit_test(rel_x, rel_y) is not None:
+            if self._hit_test(rel_x, rel_y, prefer_selected=True) is not None:
                 self._safe_set_cursor("fleur")
                 return
         self._safe_set_cursor("")
+
+    def _on_double_click(self, event: tk.Event) -> None:
+        if self._active_tool != "select" or self._preview_pil is None:
+            return
+        rel_x, rel_y = self._canvas_to_rel(event.x, event.y)
+        hit = self._hit_test(rel_x, rel_y, prefer_selected=True)
+        if hit is not None:
+            doc = self.get_doc()
+            if doc.layers[hit].kind == "text" and self.on_edit_text_layer:
+                self.on_select_layer(hit)
+                self.on_edit_text_layer(hit)
 
     def _on_press(self, event: tk.Event) -> None:
         if self._preview_pil is None:
             return
         rel_x, rel_y = self._canvas_to_rel(event.x, event.y)
+
+        if self._active_tool in ("brush", "eraser"):
+            if not (0.0 <= rel_x <= 1.0 and 0.0 <= rel_y <= 1.0):
+                return
+            self._drag_mode = "stroke"
+            self._stroke_points_rel = [(rel_x, rel_y)]
+            self._stroke_last_px = (float(event.x), float(event.y))
+            size_px, col = self.get_brush_preview() if self.get_brush_preview else (24, "#14b8a6")
+            r = max(2, int(size_px * self._preview_rect[2] / 1600.0 / 2.0))
+            outline = "#ef4444" if self._active_tool == "eraser" else col
+            self.canvas.create_oval(
+                event.x - r, event.y - r, event.x + r, event.y + r,
+                outline=outline, width=1, tags="stroke_preview",
+            )
+            return
 
         if self._active_tool != "select":
             if not (0.0 <= rel_x <= 1.0 and 0.0 <= rel_y <= 1.0):
@@ -230,7 +295,6 @@ class StudioCanvasView(ttk.LabelFrame):
             self.on_tool_click(tool, rel_x, rel_y, hex_col)
             return
 
-        # 1. Zuerst prüfen, ob einer der 8 Größen-Anfasser der aktiven Ebene getroffen wurde!
         sel_idx = self.get_selected_idx()
         doc = self.get_doc()
         if sel_idx is not None and 0 <= sel_idx < len(doc.layers):
@@ -240,7 +304,7 @@ class StudioCanvasView(ttk.LabelFrame):
                 if handle is not None:
                     self._drag_mode = "resize"
                     self._drag_handle = handle
-                    self._drag_start_box = self._layer_box_rel(lay)
+                    self._drag_start_box = self.layer_box_rel(lay)
                     self._drag_start_font_size = int(lay.font_size)
                     self._drag_snapshot_taken = False
                     self._safe_set_cursor(HANDLE_CURSORS.get(handle, ""))
@@ -249,8 +313,7 @@ class StudioCanvasView(ttk.LabelFrame):
         if not (0.0 <= rel_x <= 1.0 and 0.0 <= rel_y <= 1.0):
             return
 
-        # 2. Sonst Ebene treffen & verschieben
-        hit = self._hit_test(rel_x, rel_y)
+        hit = self._hit_test(rel_x, rel_y, prefer_selected=True)
         if hit is not None:
             self.on_select_layer(hit)
             lay = doc.layers[hit]
@@ -259,13 +322,36 @@ class StudioCanvasView(ttk.LabelFrame):
             self._drag_mode = "move"
             self._drag_handle = None
             self._drag_snapshot_taken = False
-            self._drag_offset = (lay.x_rel - rel_x, lay.y_rel - rel_y)
+            self._drag_start_pos = (lay.x_rel, lay.y_rel)
+            self._drag_start_mouse = (rel_x, rel_y)
             self._safe_set_cursor("fleur")
             self.refresh()
 
     def _on_drag(self, event: tk.Event) -> None:
         if self._drag_mode is None:
             return
+        rel_x, rel_y = self._canvas_to_rel(event.x, event.y)
+
+        if self._drag_mode == "stroke":
+            self._stroke_points_rel.append((rel_x, rel_y))
+            if self._stroke_last_px is not None:
+                size_px, col = self.get_brush_preview() if self.get_brush_preview else (24, "#14b8a6")
+                lw = max(2, int(size_px * self._preview_rect[2] / 1600.0))
+                line_col = "#f87171" if self._active_tool == "eraser" else col
+                self.canvas.create_line(
+                    self._stroke_last_px[0],
+                    self._stroke_last_px[1],
+                    event.x,
+                    event.y,
+                    fill=line_col,
+                    width=lw,
+                    capstyle=tk.ROUND,
+                    smooth=True,
+                    tags="stroke_preview",
+                )
+            self._stroke_last_px = (float(event.x), float(event.y))
+            return
+
         idx = self.get_selected_idx()
         doc = self.get_doc()
         if idx is None or not (0 <= idx < len(doc.layers)):
@@ -277,8 +363,6 @@ class StudioCanvasView(ttk.LabelFrame):
         if not self._drag_snapshot_taken:
             self.on_before_change()
             self._drag_snapshot_taken = True
-
-        rel_x, rel_y = self._canvas_to_rel(event.x, event.y)
 
         if self._drag_mode == "resize" and self._drag_handle is not None:
             compute_resized_layer_geometry(
@@ -293,17 +377,31 @@ class StudioCanvasView(ttk.LabelFrame):
             return
 
         if self._drag_mode == "move":
-            nx = max(0.0, min(1.0, rel_x + self._drag_offset[0]))
-            ny = max(0.0, min(1.0, rel_y + self._drag_offset[1]))
-            if abs(nx - 0.5) < 0.015:
-                nx = 0.5
-            if abs(ny - 0.5) < 0.015:
-                ny = 0.5
+            state = int(getattr(event, "state", 0))
+            fine_mode = bool(state & 0x0004)
+            disable_snap = bool(state & 0x0008 or state & 0x20000)
+            nx, ny = compute_precision_move(
+                self._drag_start_pos,
+                self._drag_start_mouse,
+                (rel_x, rel_y),
+                fine_mode=fine_mode,
+                disable_snap=disable_snap,
+            )
             lay.x_rel = nx
             lay.y_rel = ny
             self.on_layer_changed()
 
     def _on_release(self, _event: tk.Event) -> None:
+        if self._drag_mode == "stroke":
+            self._drag_mode = None
+            pts = list(self._stroke_points_rel)
+            self._stroke_points_rel.clear()
+            self._stroke_last_px = None
+            self.canvas.delete("stroke_preview")
+            if pts and self.on_brush_stroke:
+                self.on_brush_stroke(self._active_tool, pts)
+            return
+
         if self._drag_mode is not None:
             self._drag_mode = None
             self._drag_handle = None
@@ -366,7 +464,6 @@ class StudioCanvasView(ttk.LabelFrame):
             self._preview_rect = (rx0, ry0, disp.width, disp.height)
             self.canvas.create_image(rx0, ry0, anchor=tk.NW, image=self._preview_photo)
 
-            # Drittel-Hilfslinien (Rule of Thirds)
             if self._show_grid:
                 for frac in (1 / 3, 2 / 3):
                     gx = rx0 + disp.width * frac
@@ -378,7 +475,7 @@ class StudioCanvasView(ttk.LabelFrame):
             if sel_idx is not None and 0 <= sel_idx < len(doc.layers):
                 lay = doc.layers[sel_idx]
                 if lay.visible:
-                    bx0, by0, bx1, by1 = self._layer_box_rel(lay)
+                    bx0, by0, bx1, by1 = self.layer_box_rel(lay)
                     px0 = rx0 + bx0 * disp.width
                     py0 = ry0 + by0 * disp.height
                     px1 = rx0 + bx1 * disp.width

@@ -253,4 +253,16 @@ def apply_ultrachic_theme(root: tk.Misc) -> ttk.Style:
         foreground=[("selected", PALETTE["teal_bright"]), ("active", PALETTE["fg_primary"])],
     )
 
+
+    style.configure(
+        "Mini.TButton",
+        background="#1f2937",
+        foreground=PALETTE["fg_primary"],
+        bordercolor=PALETTE["border"],
+        focusthickness=0,
+        padding=(3, 4),
+        font=("Segoe UI", 8),
+    )
+    style.map("Mini.TButton", background=[("active", "#2b394c")])
+
     return style
