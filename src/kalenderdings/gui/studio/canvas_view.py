@@ -467,6 +467,13 @@ class StudioCanvasView(ttk.LabelFrame):
             self._drag_mode = "stroke"
             self._stroke_points_rel = [(rel_x, rel_y)]
             self._stroke_last_px = (cx, cy)
+            doc = self.get_doc()
+            size_px, col = self.get_brush_preview() if self.get_brush_preview else (24, "#14b8a6")
+            r = max(1.5, (size_px * self._preview_rect[2] / max(float(doc.width), 1.0)) / 2.0)
+            dot_col = "#f87171" if self._active_tool == "eraser" else col
+            self.canvas.create_oval(
+                cx - r, cy - r, cx + r, cy + r, fill=dot_col, outline="", tags="stroke_preview"
+            )
             self._draw_brush_cursor(cx, cy)
             return
 

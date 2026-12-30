@@ -755,3 +755,63 @@ def test_v112_dynamic_canvas_aspect_proportional_resize_ellipse_and_shortcuts(tm
     loaded = store.load(2027, 4)
     assert loaded is not None and loaded.layers[0].shape == "ellipse"
     assert len(SHORTCUT_GROUPS) >= 3 and len(CANVAS_PRESETS) >= 5
+
+
+def test_v113_precision_eraser_on_rotated_layer_and_project_delete(tmp_path) -> None:
+    from PIL import Image
+
+    from kalenderdings.core.renderer.brush_engine import apply_stroke_to_mask, ensure_white_mask
+    from kalenderdings.core.renderer.layer_engine import Layer, LayerDocument, LayerEngine
+    from kalenderdings.core.renderer.project_store import StudioProjectStore
+
+    # 1. Gedrehte (45°) Bild-Ebene mit Schatten: Klick auf einen konkreten Punkt im Canvas muss EXAKT dort radieren!
+    photo = tmp_path / "sq.png"
+    Image.new("RGBA", (400, 400), (20, 184, 166, 255)).save(photo)
+
+    doc = LayerDocument(width=1000, height=1000, bg_transparent=True, bg_texture="transparent")
+    mask_p = tmp_path / "rot_mask.png"
+    ensure_white_mask(mask_p, size=(800, 800))
+
+    lay = Layer(
+        name="Gedreht",
+        kind="image",
+        image_path=photo,
+        mask_path=mask_p,
+        x_rel=0.5,
+        y_rel=0.5,
+        width_rel=0.4,
+        height_rel=0.4,
+        rotation=45.0,
+        shadow=True,
+        border_px=0,
+    )
+    doc.layers.append(lay)
+
+    # Zielpunkt rechts oberhalb der Mitte: (0.60, 0.40) im Canvas -> liegt auf der gedrehten Karte!
+    target_pt = (0.60, 0.40)
+    local_pts, mw, mh = LayerEngine.map_canvas_points_to_layer_local(doc, lay, [target_pt])
+    size_px = 36
+    apply_stroke_to_mask(
+        mask_p,
+        local_pts,
+        hardness=0.85,
+        opacity=1.0,
+        reveal=False,
+        diam_x_rel=size_px / mw,
+        diam_y_rel=size_px / mh,
+    )
+
+    rendered = LayerEngine.render_image(doc, 1000, 1000, show_checkerboard=False)
+    # Exakt am radierten Punkt (600, 400) muss der Alpha-Wert nahezu 0 sein!
+    assert rendered.getpixel((600, 400))[3] < 20
+    # Am gegenüberliegenden unberührten Punkt (400, 600) muss die Ebene voll deckend bleiben!
+    assert rendered.getpixel((400, 600))[3] > 240
+    # Nur 45px neben dem 36px-Radierpunkt (645, 400) darf NICHT wegradiert worden sein (kein Überstrahlen!)
+    assert rendered.getpixel((645, 400))[3] > 200
+
+    # 2. StudioProjectStore.delete() entfernt gespeicherte Projekte sauber
+    store = StudioProjectStore(tmp_path / "projects")
+    store.save(2027, 0, doc, side="back")
+    assert store.load(2027, 0, side="back") is not None
+    assert store.delete(2027, 0, side="back") is True
+    assert store.load(2027, 0, side="back") is None

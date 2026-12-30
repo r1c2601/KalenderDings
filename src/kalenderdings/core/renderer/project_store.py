@@ -27,6 +27,13 @@ class StudioProjectStore:
         )
         return path
 
+    def delete(self, year: int, month: int, side: str = "front") -> bool:
+        path = self.project_path(year, month, side=side)
+        if path.exists():
+            path.unlink(missing_ok=True)
+            return True
+        return False
+
     def load(self, year: int, month: int, side: str = "front") -> LayerDocument | None:
         path = self.project_path(year, month, side=side)
         if not path.exists():

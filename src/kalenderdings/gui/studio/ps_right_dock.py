@@ -87,8 +87,8 @@ class PSRightDock(ttk.Frame):
 
         self.var_brush_size = tk.IntVar(value=24)
         self.var_brush_size_lbl = tk.StringVar(value="24 px")
-        self.var_brush_hardness = tk.IntVar(value=55)
-        self.var_brush_opacity = tk.IntVar(value=85)
+        self.var_brush_hardness = tk.IntVar(value=78)
+        self.var_brush_opacity = tk.IntVar(value=100)
         self.var_brush_color = tk.StringVar(value="#14b8a6")
         target_labels = [f"{k} | {v}" for k, v in BRUSH_TARGETS.items()]
         self.var_brush_target_display = tk.StringVar(value=target_labels[0])

@@ -1,6 +1,15 @@
-# KalenderDings v1.1.2
+# KalenderDings v1.1.3
 
 Desktop-Kalendergenerator für **A4 bis A0** im ultrachicken Darkmode – mit eigenem **Flieger-Tauben-Logo (`kalenderdings.ico` + `kalenderpiep.png`)**, 3-Sekunden-Splashscreen, voll maximier- & ablegbarem **Photoshop-Studio**, Transparenz-/Frame-Effekten, Studio-Vorlagen und 14-Seiten-PDF.
+
+## Hotfix v1.1.3 (Präzisions-Radiergummi & sauberer Format-/Hintergrund-Abgleich)
+- **Pixelgenauer Radiergummi (auch auf gedrehten, geneigten & schattierten Ebenen):**
+  - Exaktes inverses Rotations- & Skew-Mapping (`LayerEngine.map_canvas_points_to_layer_local`) rechnet Mauspositionen exakt auf die unrotierte Masken-Ebene um.
+  - Der weiche Pinsel-/Radiererrand bleibt jetzt **innerhalb** des angezeigten Cursor-Kreises (kein Überstrahlen mehr), feineres Strich-Spacing, hochauflösende Masken im exakten Seitenverhältnis der Ebene und sofortige Einzelklick-Vorschau.
+- **Kein altes 4:3-Format & kein übersehenes KI-Bild mehr:**
+  - KI- & Zwischenablage-Bilder bekommen eindeutige Dateinamen (getrennt nach Vorder-/Rückseite), damit das Studio jedes neue Bild sofort erkennt.
+  - Beim Öffnen gleicht das Studio ältere gespeicherte Projekte automatisch an das aktuelle Kalender-Seitenformat (z. B. DIN Hochkant) an.
+  - Der **Entfernen**-Button im Hauptfenster löscht jetzt auch das gespeicherte Studio-Projekt dieser Seite sauber mit.
 
 ## Neu in v1.1.2 (Exaktes Kalender-Format, Freies Studio, Adobe-Shortcuts & Gruppierte Toolbar)
 - **Automatisches Kalender-Seitenformat im Studio:** Öffnest du das Studio aus dem Hauptfenster, startet die Arbeitsfläche exakt im Seitenverhältnis des jeweiligen Bildfelds (z. B. DIN Hochkant bei A2/A3-Rückseiten, 65 % beim Deckblatt, 47 % beim Monats-Grid, 30 % beim Spaltenkalender) – inkl. dynamischer Vorschau & Export ohne Beschnitt.

@@ -728,7 +728,8 @@ class LayerEngine:
         card = _apply_layer_mask(card, layer.mask_path)
         card = _apply_layer_styles(card, layer, scale)
 
-        if layer.shadow and not is_cutout and feather_px == 0:
+        has_mask = layer.mask_path is not None and layer.mask_path.exists()
+        if layer.shadow and not is_cutout and not has_mask and feather_px == 0:
             blur_r = max(2, int(layer.shadow_blur * scale))
             spad = max(8, blur_r * 2 + int(8 * scale))
             shadow = Image.new("RGBA", (card.width + 2 * spad, card.height + 2 * spad), (0, 0, 0, 0))
@@ -843,3 +844,95 @@ class LayerEngine:
             if hit_alpha:
                 return idx
         return None
+
+    @staticmethod
+    def get_unrotated_mask_size_doc(doc: LayerDocument, layer: Layer) -> tuple[float, float]:
+        """Liefert die exakte unrotierte Kartengröße (Breite, Höhe) in Dokument-Pixeln an der Stelle, wo _apply_layer_mask wirkt."""
+        cw, ch = float(doc.width), float(doc.height)
+        if layer.kind == "paint":
+            tw = max(24.0, float(int(cw * layer.width_rel)))
+            th = max(24.0, float(int(ch * (layer.height_rel if layer.height_rel is not None else 1.0))))
+            return (tw, th)
+        if layer.kind == "empty":
+            tw = max(24.0, float(int(cw * layer.width_rel)))
+            th = max(24.0, float(int(ch * (layer.height_rel if layer.height_rel is not None else 0.22))))
+            return (tw, th)
+        if layer.kind == "text":
+            if not layer.text.strip():
+                return (max(24.0, cw * 0.2), max(24.0, float(layer.font_size) * 1.4))
+            font = _load_font(max(12, int(layer.font_size)), layer.font_family)
+            tmp = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(tmp)
+            bbox = draw.textbbox((0, 0), layer.text, font=font)
+            pad = 14
+            tw = max(12.0, float(int(bbox[2] - bbox[0]) + 2 * pad))
+            th = max(12.0, float(int(bbox[3] - bbox[1]) + 2 * pad))
+            return (tw, th)
+
+        # Foto-Ebene: exakte Zielgröße vor Shadow/Style/Skew/Rotation
+        effective_frame = "polaroid" if layer.polaroid_style else layer.frame_style
+        tw = max(24.0, float(int(cw * layer.width_rel)))
+        if layer.height_rel is not None:
+            th = max(24.0, float(int(ch * layer.height_rel)))
+        elif effective_frame == "polaroid":
+            th = max(24.0, float(int(tw * 1.16)))
+        else:
+            path = layer.active_image_path()
+            aspect = 0.75
+            if path is not None and path.exists():
+                try:
+                    with Image.open(path) as raw:
+                        iw, ih = raw.size
+                    cl, ct, cr, cb = layer.crop_box
+                    crop_w = max(1.0, iw * max(0.05, min(1.0, cr) - max(0.0, cl)))
+                    crop_h = max(1.0, ih * max(0.05, min(1.0, cb) - max(0.0, ct)))
+                    aspect = crop_h / crop_w
+                except OSError:
+                    pass
+            th = max(24.0, float(int(tw * aspect)))
+        return (tw, th)
+
+    @staticmethod
+    def map_canvas_points_to_layer_local(
+        doc: LayerDocument,
+        layer: Layer,
+        points_rel: list[tuple[float, float]],
+    ) -> tuple[list[tuple[float, float]], float, float]:
+        """Rechnet Canvas-Koordinaten [0..1] exakt (inkl. inverser Rotation & Skew!) in lokale Masken-Koordinaten [0..1] um."""
+        mw, mh = LayerEngine.get_unrotated_mask_size_doc(doc, layer)
+        cx_doc = doc.width * layer.x_rel
+        cy_doc = doc.height * layer.y_rel
+
+        # PIL Image.rotate(angle) dreht gegen den Uhrzeigersinn (Y nach unten):
+        # Vorwärts: x' =  x*cos(a) + y*sin(a),  y' = -x*sin(a) + y*cos(a)
+        # Invers:   x  =  x'*cos(a) - y'*sin(a), y  =  x'*sin(a) + y'*cos(a)
+        rad = math.radians(float(layer.rotation))
+        cos_a = math.cos(rad)
+        sin_a = math.sin(rad)
+
+        sx = max(-45.0, min(45.0, float(layer.skew_x)))
+        sy = max(-45.0, min(45.0, float(layer.skew_y)))
+        kx = math.tan(math.radians(sx)) if abs(sx) >= 0.1 else 0.0
+        ky = math.tan(math.radians(sy)) if abs(sy) >= 0.1 else 0.0
+        det = 1.0 - kx * ky
+        use_skew = (kx != 0.0 or ky != 0.0) and abs(det) >= 1e-4
+
+        out: list[tuple[float, float]] = []
+        for rx, ry in points_rel:
+            vx = rx * doc.width - cx_doc
+            vy = ry * doc.height - cy_doc
+            # 1. Inverse Rotation
+            if abs(layer.rotation) > 0.1:
+                ux = vx * cos_a - vy * sin_a
+                uy = vx * sin_a + vy * cos_a
+            else:
+                ux, uy = vx, vy
+            # 2. Inverser Skew
+            if use_skew:
+                lx = (ux - kx * uy) / det
+                ly = (-ky * ux + uy) / det
+            else:
+                lx, ly = ux, uy
+            # 3. Normieren auf [0..1] der unrotierten Maske
+            out.append(((lx + mw / 2.0) / max(1.0, mw), (ly + mh / 2.0) / max(1.0, mh)))
+        return out, mw, mh

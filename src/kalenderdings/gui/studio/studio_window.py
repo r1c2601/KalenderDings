@@ -116,8 +116,15 @@ class CollageDialog(tk.Toplevel):
         loaded = None if self.standalone else self.project_store.load(year, month, side=side)
         if loaded is not None:
             self.doc = loaded
-            # Falls die alte Projektdatei noch starr 1600x1200 war, aber die Seite hochkant ist und ein neues Seitenbild kommt
             init_msg = f"Projekt geladen ({len(loaded.layers)} Ebenen)"
+            # Automatischer Format-Abgleich: altes Projekt (z. B. 4:3) an aktuelles Kalender-Seitenformat anpassen
+            if canvas_size is not None:
+                old_ratio = self.doc.width / max(float(self.doc.height), 1.0)
+                new_ratio = doc_w / max(float(doc_h), 1.0)
+                if abs(old_ratio - new_ratio) / max(new_ratio, 0.01) > 0.08:
+                    self.doc.width = doc_w
+                    self.doc.height = doc_h
+                    init_msg = f"Format an Seite angepasst ({doc_w}×{doc_h} px)"
             if existing_page_image and existing_page_image.exists():
                 is_own_export = existing_page_image.name.startswith(f"collage_{year}_{month:02d}")
                 cur_bg = next((l for l in self.doc.layers if l.name in ("Seiten-Hintergrund", "KI-Hintergrund")), None)
@@ -657,18 +664,18 @@ class CollageDialog(tk.Toplevel):
             im.convert("RGBA").save(work_copy, format="PNG")
         lay.processed_path = work_copy
 
-        bx0, by0, bx1, by1 = self.canvas_view.layer_box_rel(lay)
-        bw = max(0.01, bx1 - bx0)
-        bh = max(0.01, by1 - by0)
-        local_pts = [((rx - bx0) / bw, (ry - by0) / bh) for rx, ry in points_rel]
-        src_local = ((source_rel[0] - bx0) / bw, (source_rel[1] - by0) / bh)
+        mapped_all, mw_doc, mh_doc = LayerEngine.map_canvas_points_to_layer_local(
+            self.doc, lay, [source_rel, *points_rel]
+        )
+        src_local = mapped_all[0]
+        local_pts = mapped_all[1:]
         offset_rel = (src_local[0] - local_pts[0][0], src_local[1] - local_pts[0][1])
 
         size_px = int(self.right_dock.var_brush_size.get())
         hardness = float(self.right_dock.var_brush_hardness.get()) / 100.0
         opacity = float(self.right_dock.var_brush_opacity.get()) / 100.0
-        diam_x_rel = max(0.006, min(0.8, size_px / max(1.0, bw * self.doc.width)))
-        diam_y_rel = max(0.006, min(0.8, size_px / max(1.0, bh * self.doc.height)))
+        diam_x_rel = max(0.004, min(0.8, size_px / max(1.0, mw_doc)))
+        diam_y_rel = max(0.004, min(0.8, size_px / max(1.0, mh_doc)))
 
         apply_clone_stamp_stroke(
             work_copy,
@@ -968,20 +975,23 @@ class CollageDialog(tk.Toplevel):
             if lay is None:
                 self.var_status.set("Bitte zuerst eine Ebene wählen.")
                 return
+            local_pts, mw_doc, mh_doc = LayerEngine.map_canvas_points_to_layer_local(
+                self.doc, lay, points_rel
+            )
             if lay.mask_path is None or not lay.mask_path.exists():
                 lay.mask_path = self.app_data_dir / "images" / f"mask_{lay.id}_{uuid.uuid4().hex[:6]}.png"
-                ensure_white_mask(lay.mask_path, size=(1024, 1024))
+                # Hochauflösende Maske im exakten Seitenverhältnis der Ebene (bis 1280px Kante)
+                m_scale = min(1.0, 1280.0 / max(mw_doc, mh_doc, 1.0))
+                mask_w = max(256, int(round(mw_doc * m_scale)))
+                mask_h = max(256, int(round(mh_doc * m_scale)))
+                ensure_white_mask(lay.mask_path, size=(mask_w, mask_h))
             else:
                 new_m = self.app_data_dir / "images" / f"mask_{lay.id}_{uuid.uuid4().hex[:6]}.png"
                 shutil.copy2(lay.mask_path, new_m)
                 lay.mask_path = new_m
 
-            bx0, by0, bx1, by1 = self.canvas_view.layer_box_rel(lay)
-            bw = max(0.01, bx1 - bx0)
-            bh = max(0.01, by1 - by0)
-            local_pts = [((rx - bx0) / bw, (ry - by0) / bh) for rx, ry in points_rel]
-            diam_x_rel = max(0.004, min(1.0, size_px / max(1.0, bw * self.doc.width)))
-            diam_y_rel = max(0.004, min(1.0, size_px / max(1.0, bh * self.doc.height)))
+            diam_x_rel = max(0.002, min(1.0, size_px / max(1.0, mw_doc)))
+            diam_y_rel = max(0.002, min(1.0, size_px / max(1.0, mh_doc)))
             apply_stroke_to_mask(
                 lay.mask_path,
                 local_pts,
@@ -1019,12 +1029,11 @@ class CollageDialog(tk.Toplevel):
             lay.paint_path = new_p
 
         assert lay.paint_path is not None
-        bx0, by0, bx1, by1 = self.canvas_view.layer_box_rel(lay)
-        bw = max(0.01, bx1 - bx0)
-        bh = max(0.01, by1 - by0)
-        local_pts = [((rx - bx0) / bw, (ry - by0) / bh) for rx, ry in points_rel]
-        diam_x_rel = max(0.004, min(1.0, size_px / max(1.0, bw * self.doc.width)))
-        diam_y_rel = max(0.004, min(1.0, size_px / max(1.0, bh * self.doc.height)))
+        local_pts, mw_doc, mh_doc = LayerEngine.map_canvas_points_to_layer_local(
+            self.doc, lay, points_rel
+        )
+        diam_x_rel = max(0.002, min(1.0, size_px / max(1.0, mw_doc)))
+        diam_y_rel = max(0.002, min(1.0, size_px / max(1.0, mh_doc)))
         apply_stroke_to_paint_layer(
             lay.paint_path,
             local_pts,

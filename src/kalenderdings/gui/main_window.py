@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import threading
+import uuid
 import tkinter as tk
 import webbrowser
 from pathlib import Path
@@ -1130,7 +1131,7 @@ class KalenderDingsApp(tk.Tk):
             year = self.var_year.get()
             side = self.var_side.get()
             suffix = "_back" if side == "back" else ""
-            out = self.app_data_dir / "images" / f"clipboard_{year}_{month:02d}{suffix}.png"
+            out = self.app_data_dir / "images" / f"clipboard_{year}_{month:02d}{suffix}_{uuid.uuid4().hex[:6]}.png"
             clip.convert("RGBA").save(out, format="PNG")
             if side == "back":
                 self.back_images[month] = out
@@ -1208,10 +1209,15 @@ class KalenderDingsApp(tk.Tk):
 
     def _clear_month_image(self) -> None:
         month = self.var_month.get()
-        if self.var_side.get() == "back":
+        year = self.var_year.get()
+        side = self.var_side.get()
+        if side == "back":
             self.back_images.pop(month, None)
         else:
             self.month_images.pop(month, None)
+        # Auch ein eventuell gespeichertes Studio-Projekt dieser Seite entfernen, damit Neustart wirklich sauber ist
+        StudioProjectStore(self.app_data_dir / "projects").delete(year, month, side=side)
+        self.var_status.set(f"● Bild & Studio-Projekt für {MONTH_SHORT_DE[month]} entfernt.")
         self._refresh_preview()
 
     def _generate_ai_image(self) -> None:
@@ -1261,7 +1267,8 @@ class KalenderDingsApp(tk.Tk):
         def worker() -> None:
             try:
                 res = provider.generate(req)
-                out_file = self.app_data_dir / "images" / f"month_{year}_{month:02d}.jpg"
+                side_tag = "_back" if self.var_side.get() == "back" else ""
+                out_file = self.app_data_dir / "images" / f"ai_{year}_{month:02d}{side_tag}_{uuid.uuid4().hex[:6]}.jpg"
                 out_file.write_bytes(res.image_bytes)
                 self.after(0, lambda: self._on_ai_done(month, out_file, None))
             except Exception as exc:

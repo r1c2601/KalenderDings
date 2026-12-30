@@ -43,20 +43,30 @@ def invert_mask(mask_path: Path) -> None:
 def _make_brush_tip_ellipse(
     diam_x: int, diam_y: int, hardness: float, opacity: float
 ) -> Image.Image:
-    """Erzeugt eine weiche/harte Pinselspitze mit exakter X/Y-Ausdehnung (verhindert Verzerrung auf flachen Ebenen)."""
+    """Erzeugt eine präzise Pinsel-/Radiererspitze, deren weicher Rand INNERHALB des angezeigten Cursor-Kreises bleibt."""
     dx = max(2, int(diam_x))
     dy = max(2, int(diam_y))
     h = max(0.0, min(1.0, float(hardness)))
     op = max(0.02, min(1.0, float(opacity)))
 
     min_d = min(dx, dy)
-    blur_r = (1.0 - h) * (min_d * 0.28)
-    pad = int(math.ceil(blur_r * 2.2)) + 2
+    blur_r = (1.0 - h) * (min_d * 0.20)
+    # Kern leicht einziehen, damit der GaussianBlur nicht über den sichtbaren Cursor-Kreis hinausragt!
+    inset = min(blur_r * 0.85, (min_d - 2) * 0.42) if blur_r >= 0.6 else 0.0
+    pad = int(math.ceil(blur_r * 2.0)) + 2
     w = dx + 2 * pad
     hh = dy + 2 * pad
     tip = Image.new("L", (w, hh), 0)
     draw = ImageDraw.Draw(tip)
-    draw.ellipse([pad, pad, pad + dx - 1, pad + dy - 1], fill=int(round(255 * op)))
+    x0 = pad + inset
+    y0 = pad + inset
+    x1 = pad + dx - 1 - inset
+    y1 = pad + dy - 1 - inset
+    if x1 < x0 + 1:
+        x0, x1 = pad, pad + dx - 1
+    if y1 < y0 + 1:
+        y0, y1 = pad, pad + dy - 1
+    draw.ellipse([x0, y0, x1, y1], fill=int(round(255 * op)))
     if blur_r >= 0.6:
         tip = tip.filter(ImageFilter.GaussianBlur(radius=blur_r))
     return tip
@@ -114,7 +124,7 @@ def apply_stroke_to_mask(
     color_patch = Image.new("L", (tw, th), val)
 
     pts_px = [(rx * w, ry * h) for rx, ry in points_rel]
-    stamps = _interpolate_points(pts_px, spacing_px=max(1.5, min(dx, dy) * 0.22))
+    stamps = _interpolate_points(pts_px, spacing_px=max(1.0, min(dx, dy) * 0.14))
 
     for cx, cy in stamps:
         ox = int(round(cx - tw / 2))
@@ -154,7 +164,7 @@ def apply_stroke_to_paint_layer(
     tw, th = tip.size
 
     pts_px = [(rx * w, ry * h) for rx, ry in points_rel]
-    stamps = _interpolate_points(pts_px, spacing_px=max(1.5, min(dx, dy) * 0.20))
+    stamps = _interpolate_points(pts_px, spacing_px=max(1.0, min(dx, dy) * 0.14))
 
     if erase:
         alpha = canvas.getchannel("A")
