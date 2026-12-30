@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import tkinter as tk
 from collections.abc import Callable
-from tkinter import messagebox, simpledialog, ttk
+from pathlib import Path
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
+from kalenderdings.core.ics_importer import parse_ics_events
 from kalenderdings.core.models import CustomEvent
 from kalenderdings.core.template_manager import TemplateManager
 from kalenderdings.gui.theme import apply_ultrachic_theme
@@ -53,6 +55,9 @@ class EventEditorDialog(tk.Toplevel):
         ttk.Button(top, text="Laden", command=self._load_selected_list).pack(side=tk.LEFT, padx=2)
         ttk.Button(top, text="Liste speichern…", command=self._save_list).pack(
             side=tk.LEFT, padx=2
+        )
+        ttk.Button(top, text="📥 .ics importieren…", style="Accent.TButton", command=self._import_ics).pack(
+            side=tk.RIGHT, padx=2
         )
 
         form = ttk.LabelFrame(
@@ -204,3 +209,22 @@ class EventEditorDialog(tk.Toplevel):
     def _apply_and_close(self) -> None:
         self.on_apply(list(self.events), self.current_list_name)
         self.destroy()
+
+    def _import_ics(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Kalender-Termine aus .ics importieren",
+            filetypes=[("iCalendar-Datei", "*.ics"), ("Alle Dateien", "*.*")],
+            parent=self,
+        )
+        if not path:
+            return
+        try:
+            imported = parse_ics_events(Path(path))
+            if not imported:
+                messagebox.showinfo("Import", "Keine gültigen Termine in der .ics-Datei gefunden.", parent=self)
+                return
+            self.events.extend(imported)
+            self._refresh_tree()
+            messagebox.showinfo("Import erfolgreich", f"{len(imported)} Termin(e) aus '{Path(path).name}' importiert.", parent=self)
+        except Exception as exc:
+            messagebox.showerror("Import-Fehler", str(exc), parent=self)

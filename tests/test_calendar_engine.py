@@ -910,3 +910,108 @@ def test_v121_unclipped_banner_background_and_toolbar_a_symbol(tmp_path) -> None
     doc_back = LayerDocument(width=1131, height=1600, bg_transparent=True, bg_texture="transparent")
     lay_back = attach_page_background_layer(doc_back, portrait_bg, lock=True)
     assert lay_back.width_rel == 1.0 and lay_back.height_rel == 1.0
+
+
+def test_v130_fill_gradient_invert_clip_merge_palette_dpi_ics(tmp_path) -> None:
+    from PIL import Image, ImageDraw
+
+    from kalenderdings.core.ics_importer import parse_ics_events
+    from kalenderdings.core.renderer.dpi_checker import evaluate_print_dpi
+    from kalenderdings.core.renderer.fill_engine import (
+        apply_fill_to_paint_layer,
+        apply_gradient_to_paint_layer,
+    )
+    from kalenderdings.core.renderer.layer_engine import Layer, LayerDocument, LayerEngine
+    from kalenderdings.core.renderer.palette_extractor import extract_dominant_colors
+    from kalenderdings.core.renderer.selection_engine import SelectionShape, apply_selection_to_mask
+
+    # 1. Auswahl umkehren (Button-Workflow: Kreis aufziehen -> invertieren -> Entf lässt Kreis stehen!)
+    mask_p = tmp_path / "btn_mask.png"
+    sel = SelectionShape(kind="ellipse", box=(0.25, 0.25, 0.75, 0.75), inverted=True)
+    apply_selection_to_mask(mask_p, sel, layer_box_rel=(0.0, 0.0, 1.0, 1.0), mode="hide_inside", doc_width=800)
+    with Image.open(mask_p) as m_im:
+        assert m_im.getpixel((512, 512)) > 240  # Mitte (Button) bleibt sichtbar!
+        assert m_im.getpixel((10, 10)) == 0      # Außenbereich wurde ausgeblendet!
+
+    # 2. Verlaufswerkzeug (Linear & Radial) + Fülleimer respektieren aktive Auswahl
+    grad_p = tmp_path / "grad.png"
+    sel_circle = SelectionShape(kind="ellipse", box=(0.2, 0.2, 0.8, 0.8), inverted=False)
+    apply_gradient_to_paint_layer(
+        grad_p,
+        start_rel=(0.5, 0.5),
+        end_rel=(0.8, 0.5),
+        color1_hex="#14b8a6",
+        color2_hex="#f97316",
+        mode="radial",
+        canvas_size=(400, 400),
+        selection=sel_circle,
+    )
+    with Image.open(grad_p) as g_im:
+        assert g_im.getpixel((200, 200))[3] > 200  # Zentrum gefüllt
+        assert g_im.getpixel((10, 10))[3] == 0      # außerhalb der Kreisauswahl leer
+
+    fill_p = tmp_path / "fill.png"
+    apply_fill_to_paint_layer(fill_p, "#ff0000", canvas_size=(200, 200), selection=sel_circle)
+    with Image.open(fill_p) as f_im:
+        assert f_im.getpixel((100, 100))[0] > 240
+        assert f_im.getpixel((5, 5))[3] == 0
+
+    # 3. Schnittmaske (Clipping Mask): Rotes Foto geclippt auf runde Ellipse darunter -> Ecken bleiben transparent!
+    red_photo = tmp_path / "red.png"
+    Image.new("RGBA", (300, 300), (220, 30, 30, 255)).save(red_photo)
+    doc = LayerDocument(width=400, height=400, bg_transparent=True, bg_texture="transparent")
+    doc.layers.append(
+        Layer(name="Kreis", kind="empty", shape="ellipse", width_rel=0.6, height_rel=0.6, fill_alpha=1.0, shadow=False)
+    )
+    doc.layers.append(
+        Layer(
+            name="Foto",
+            kind="image",
+            image_path=red_photo,
+            width_rel=1.0,
+            height_rel=1.0,
+            clipped_to_below=True,
+            shadow=False,
+            border_px=0,
+        )
+    )
+    # Mehrzeiliger Text
+    doc.layers.append(Layer(name="Spruch", kind="text", text="Zeile 1\nZeile 2", text_align="left", font_size=32))
+    out = LayerEngine.render_image(doc, 400, 400, show_checkerboard=False)
+    assert out.getpixel((200, 200))[0] > 200  # Mitte rot vom geclippten Foto
+    assert out.getpixel((5, 5))[3] == 0        # Ecke transparent dank Schnittmaske!
+
+    # 4. Auto-Farbpalette liefert bis zu 5 Hex-Farben
+    pal_im = Image.new("RGB", (100, 100), (20, 184, 166))
+    ImageDraw.Draw(pal_im).rectangle([0, 0, 50, 100], fill=(249, 115, 22))
+    colors = extract_dominant_colors(pal_im, count=5)
+    assert len(colors) >= 2 and all(c.startswith("#") and len(c) == 7 for c in colors)
+
+    # 5. Druck-Ampel (DPI-Check A4–A0)
+    big_img = tmp_path / "big.jpg"
+    small_img = tmp_path / "small.jpg"
+    Image.new("RGB", (3200, 2400), (50, 80, 120)).save(big_img)
+    Image.new("RGB", (400, 300), (50, 80, 120)).save(small_img)
+    assert evaluate_print_dpi(big_img, paper_format="A3").level == "green"
+    assert evaluate_print_dpi(small_img, paper_format="A0").level == "red"
+
+    # 6. .ics Terminimport
+    ics_file = tmp_path / "termine.ics"
+    ics_file.write_text(
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\n"
+        "DTSTART;VALUE=DATE:20270514\n"
+        "SUMMARY:Oma Erna - Geburtstag\n"
+        "RRULE:FREQ=YEARLY\n"
+        "END:VEVENT\n"
+        "BEGIN:VEVENT\n"
+        "DTSTART:20270920T090000Z\n"
+        "SUMMARY:TÜV Termin\n"
+        "END:VEVENT\n"
+        "END:VCALENDAR\n",
+        encoding="utf-8",
+    )
+    imported = parse_ics_events(ics_file)
+    assert len(imported) == 2
+    assert imported[0].name == "Oma Erna" and imported[0].recurring is True
+    assert imported[1].event_title == "TÜV Termin" and imported[1].month == 9 and imported[1].day == 20

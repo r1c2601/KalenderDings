@@ -103,6 +103,10 @@ class PSRightDock(ttk.Frame):
         on_pick_shadow_color: Callable[[], None] | None = None,
         on_toggle_vis_idx: Callable[[int], None] | None = None,
         on_reorder_layer: Callable[[int, int], None] | None = None,
+        on_rename_layer: Callable[[int], None] | None = None,
+        on_extract_palette: Callable[[], list[str]] | None = None,
+        on_pick_palette_color: Callable[[str], None] | None = None,
+        on_toggle_before_after: Callable[[bool], None] | None = None,
     ) -> None:
         super().__init__(parent, width=340)
         self.pack_propagate(False)
@@ -113,6 +117,11 @@ class PSRightDock(ttk.Frame):
         self.on_brush_size_changed = on_brush_size_changed
         self.on_toggle_vis_idx = on_toggle_vis_idx
         self.on_reorder_layer = on_reorder_layer
+        self.on_rename_layer = on_rename_layer
+        self.on_extract_palette = on_extract_palette
+        self.on_pick_palette_color = on_pick_palette_color
+        self.on_toggle_before_after = on_toggle_before_after
+        self._before_after_active = False
         self._syncing = False
         self._drag_list_idx: int | None = None
         self._drag_started_moved: bool = False
@@ -392,8 +401,14 @@ class PSRightDock(ttk.Frame):
         ttk.Scale(bs_fr, from_=0, to=20, variable=self.var_blur_px, command=lambda _v: self._emit_prop()).pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
         ttk.Scale(bs_fr, from_=0, to=220, variable=self.var_sharp_amt, command=lambda _v: self._emit_prop()).pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        ttk.Button(t_col, text="Farb- & Filterwerte zurücksetzen", style="Mini.TButton", command=self._reset_color_sliders).grid(
-            row=5, column=0, columnspan=2, sticky=tk.EW, pady=(4, 0)
+        ba_row = ttk.Frame(t_col, style="Card.TFrame")
+        ba_row.grid(row=5, column=0, columnspan=2, sticky=tk.EW, pady=(4, 0))
+        self.btn_before_after = ttk.Button(
+            ba_row, text="👁 Original", style="Mini.TButton", command=self._toggle_before_after_btn
+        )
+        self.btn_before_after.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 3))
+        ttk.Button(ba_row, text="↺ Zurücksetzen", style="Mini.TButton", command=self._reset_color_sliders).pack(
+            side=tk.RIGHT, fill=tk.X, expand=True
         )
         t_col.columnconfigure(1, weight=1)
 
@@ -423,10 +438,25 @@ class PSRightDock(ttk.Frame):
         cmb_pr.bind("<<ComboboxSelected>>", self._on_preset_change)
         ttk.Entry(t_bg, textvariable=self.var_bg_prompt).pack(fill=tk.X, pady=(0, 5))
         ai_btns = ttk.Frame(t_bg, style="Card.TFrame")
-        ai_btns.pack(fill=tk.X)
+        ai_btns.pack(fill=tk.X, pady=(0, 5))
         self.btn_ai_bg = ttk.Button(ai_btns, text="✦ KI-BG", style="Accent.TButton", command=self._emit_ai_bg)
         self.btn_ai_bg.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
         ttk.Button(ai_btns, text="Reset", style="Mini.TButton", command=on_clear_ai_bg).pack(side=tk.RIGHT)
+
+        pal_row = ttk.Frame(t_bg, style="Card.TFrame")
+        pal_row.pack(fill=tk.X)
+        b_pal = ttk.Button(pal_row, text="🎨 Palette", style="Mini.TButton", command=self._run_auto_palette)
+        b_pal.pack(side=tk.LEFT, padx=(0, 4))
+        _DockTip(b_pal, "Liest die 5 dominanten Farben aus dem aktuellen Bild aus")
+        self._palette_swatches: list[tk.Button] = []
+        for hex_def in ("#14b8a6", "#f97316", "#f8fafc", "#334155", "#f59e0b"):
+            sw_btn = tk.Button(
+                pal_row, text="", width=2, bg=hex_def, relief=tk.SOLID, bd=1, cursor="hand2",
+                command=lambda c=hex_def: self._click_palette_swatch(c),
+            )
+            sw_btn.pack(side=tk.LEFT, padx=1, fill=tk.X, expand=True)
+            _DockTip(sw_btn, f"Farbe {hex_def} für Ebene / Pinsel übernehmen")
+            self._palette_swatches.append(sw_btn)
 
         # --- EBENEN-PANEL (Direktklick aufs Auge + Drag & Drop + 1 kompakte Reihe!) ---
         lf_layers = ttk.LabelFrame(self, text="Ebenen (👁 Klick = Ein/Aus • Ziehen = Reihenfolge)", padding=6)
@@ -457,6 +487,7 @@ class PSRightDock(ttk.Frame):
         self.lst_layers.bind("<ButtonPress-1>", self._on_list_press)
         self.lst_layers.bind("<B1-Motion>", self._on_list_drag)
         self.lst_layers.bind("<ButtonRelease-1>", self._on_list_release)
+        self.lst_layers.bind("<Double-Button-1>", self._on_list_double_click)
 
         # Eine einzige, eng gepackte Button-Reihe (ohne Lücken) mit Mouseover-Tooltips!
         bar = tk.Frame(lf_layers, bg=PALETTE["bg_card"])
@@ -596,7 +627,8 @@ class PSRightDock(ttk.Frame):
                 icon = "✂"
             else:
                 icon = "🖼"
-            self.lst_layers.insert(tk.END, f" {eye}  {lck}[{icon}{msk}] {lay.name}")
+            clip = "↳ " if lay.clipped_to_below else ""
+            self.lst_layers.insert(tk.END, f" {eye}  {clip}{lck}[{icon}{msk}] {lay.name}")
         self.lst_layers.selection_clear(0, tk.END)
         if selected_idx is not None and 0 <= selected_idx < len(layers):
             self.lst_layers.selection_set(len(layers) - 1 - selected_idx)
@@ -715,3 +747,30 @@ class PSRightDock(ttk.Frame):
         val = max(4, min(220, int(px)))
         self.var_brush_size.set(val)
         self.var_brush_size_lbl.set(f"{val} px")
+
+    def _on_list_double_click(self, event: tk.Event) -> None:
+        if event.x <= 28 or not self.on_rename_layer:
+            return
+        total = self.lst_layers.size()
+        if total == 0:
+            return
+        row = self.lst_layers.nearest(event.y)
+        if 0 <= row < total:
+            self.on_rename_layer(total - 1 - row)
+
+    def _toggle_before_after_btn(self) -> None:
+        self._before_after_active = not self._before_after_active
+        self.btn_before_after.configure(text="👁 Bearb." if self._before_after_active else "👁 Original")
+        if self.on_toggle_before_after:
+            self.on_toggle_before_after(self._before_after_active)
+
+    def _run_auto_palette(self) -> None:
+        if not self.on_extract_palette:
+            return
+        colors = self.on_extract_palette()
+        for btn, col in zip(self._palette_swatches, colors, strict=False):
+            btn.configure(bg=col, command=lambda c=col: self._click_palette_swatch(c))
+
+    def _click_palette_swatch(self, hex_color: str) -> None:
+        if self.on_pick_palette_color:
+            self.on_pick_palette_color(hex_color)

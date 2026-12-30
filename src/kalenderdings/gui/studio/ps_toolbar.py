@@ -54,6 +54,9 @@ class PSToolbar(tk.Frame):
         "auto_cutout": "group_cutout",
         "add_empty": "group_shapes",
         "add_ellipse_shape": "group_shapes",
+        "gradient_linear": "group_fill",
+        "gradient_radial": "group_fill",
+        "fill_bucket": "group_fill",
     }
 
     def __init__(
@@ -109,6 +112,17 @@ class PSToolbar(tk.Frame):
         self._add_btn("brush", "🖌", "Pinsel", "Pinsel – Malen oder Maske (B)")
         self._add_btn("eraser", "🧽", "Radier", "Radiergummi – Zerstörungsfrei auf Maske (E)")
         self._add_btn("clone", "🩹", "Stempel", "Kopierstempel (S) • Alt+Klick = Quelle")
+        self._add_group_btn(
+            "group_fill",
+            "🪣",
+            "Füll.▾",
+            "Füll- & Verlaufswerkzeug (G): Verlauf ziehen oder Vollton füllen",
+            [
+                ("🌈  Verlauf Linear (G)", "gradient_linear"),
+                ("◎  Verlauf Radial", "gradient_radial"),
+                ("🪣  Fülleimer (Vollton)", "fill_bucket"),
+            ],
+        )
 
         self._add_sep()
 

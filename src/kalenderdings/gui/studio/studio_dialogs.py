@@ -26,6 +26,7 @@ SHORTCUT_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
             ("B", "Pinsel (Mal-Ebene oder Ebenenmaske)"),
             ("E", "Radiergummi (zerstörungsfrei über Maske)"),
             ("S", "Kopierstempel (Alt+Klick = Quelle setzen)"),
+            ("G", "Füll- & Verlaufswerkzeug (Linie ziehen = Verlauf, Klick = Füllen)"),
             ("O", "Foto(s) einfügen (unbeschnitten)"),
             ("N", "Form / Leere Ebene hinzufügen"),
             ("T", "Text-Ebene hinzufügen (Doppelklick = bearbeiten)"),
@@ -46,6 +47,9 @@ SHORTCUT_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
             ("Pfeiltasten", "1 px fein verschieben (Shift + Pfeil = 10 px)"),
             ("Strg + J", "Aktive Ebene duplizieren"),
             ("Strg + D", "Aktive Auswahl (Ameisenlinie) aufheben"),
+            ("Strg + Shift + I", "Auswahl umkehren (z. B. für runde Buttons)"),
+            ("Strg + C / Strg + V", "Auswahl kopieren / Bild aus Zwischenablage als Ebene einfügen"),
+            ("Strg + E", "Aktive Ebene mit darunterliegender Ebene zusammenführen"),
             ("Entf / Backspace", "Aktive Auswahl ausblenden oder markierte Ebene löschen"),
             ("Rechtsklick", "Kontextmenü direkt auf der Arbeitsfläche"),
         ],
@@ -202,4 +206,65 @@ class NewCanvasDialog(tk.Toplevel):
         w = max(200, min(4000, int(self.var_w.get())))
         h = max(200, min(4000, int(self.var_h.get())))
         self.on_create(w, h, bool(self.var_trans.get()), bool(self.var_detach.get()))
+        self.destroy()
+
+
+class MultilineTextDialog(tk.Toplevel):
+    """Mehrzeiliger Text-Editor mit Ausrichtung (Links / Zentriert / Rechts) für Text-Ebenen."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        initial_text: str = "Unvergessliche\nMomente 2027",
+        initial_align: str = "center",
+        on_apply: Callable[[str, str], None] | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.title("Text-Ebene bearbeiten (mehrzeilig)")
+        self.geometry("460x300")
+        self.minsize(380, 240)
+        self.transient(parent)
+        self.grab_set()
+        apply_ultrachic_theme(self)
+        self.on_apply = on_apply
+
+        outer = ttk.Frame(self, padding=12)
+        outer.pack(fill=tk.BOTH, expand=True)
+
+        top = ttk.Frame(outer)
+        top.pack(fill=tk.X, pady=(0, 6))
+        ttk.Label(top, text="Ausrichtung:").pack(side=tk.LEFT, padx=(0, 8))
+        self.var_align = tk.StringVar(value=initial_align if initial_align in ("left", "center", "right") else "center")
+        for val, lbl in (("left", "Links"), ("center", "Zentriert"), ("right", "Rechts")):
+            ttk.Radiobutton(top, text=lbl, value=val, variable=self.var_align).pack(side=tk.LEFT, padx=4)
+
+        self.txt = tk.Text(
+            outer,
+            bg=PALETTE["bg_input"],
+            fg=PALETTE["fg_primary"],
+            insertbackground=PALETTE["teal_bright"],
+            relief=tk.FLAT,
+            wrap=tk.WORD,
+            font=("Segoe UI", 11),
+            padx=8,
+            pady=8,
+            height=7,
+        )
+        self.txt.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
+        self.txt.insert("1.0", initial_text)
+        self.txt.focus_set()
+
+        bot = ttk.Frame(outer)
+        bot.pack(fill=tk.X)
+        ttk.Label(bot, text="Enter = neue Zeile • Strg+Enter = Übernehmen", foreground=PALETTE["fg_muted"]).pack(side=tk.LEFT)
+        ttk.Button(bot, text="Abbrechen", command=self.destroy).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(bot, text="Übernehmen", style="Accent.TButton", command=self._confirm).pack(side=tk.RIGHT)
+
+        self.bind("<Control-Return>", lambda _e: self._confirm())
+        self.bind("<Escape>", lambda _e: self.destroy())
+
+    def _confirm(self) -> None:
+        text = self.txt.get("1.0", "end-1c").strip()
+        if text and self.on_apply:
+            self.on_apply(text, self.var_align.get())
         self.destroy()

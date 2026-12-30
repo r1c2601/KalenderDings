@@ -87,6 +87,7 @@ class StudioProjectStore:
             "paint_path": str(lay.paint_path) if lay.paint_path else None,
             "visible": lay.visible,
             "locked": lay.locked,
+            "clipped_to_below": lay.clipped_to_below,
             "opacity": lay.opacity,
             "blend_mode": lay.blend_mode,
             "x_rel": lay.x_rel,
@@ -140,6 +141,7 @@ class StudioProjectStore:
             "text_color": lay.text_color,
             "font_size": lay.font_size,
             "font_family": lay.font_family,
+            "text_align": lay.text_align,
         }
 
     @staticmethod
@@ -166,6 +168,7 @@ class StudioProjectStore:
             paint_path=paint_p,
             visible=bool(d.get("visible", True)),
             locked=bool(d.get("locked", False)),
+            clipped_to_below=bool(d.get("clipped_to_below", False)),
             opacity=float(d.get("opacity", 1.0)),
             blend_mode=str(d.get("blend_mode", "normal")),
             x_rel=float(d.get("x_rel", 0.5)),
@@ -219,4 +222,5 @@ class StudioProjectStore:
             text_color=str(d.get("text_color", "#ffffff")),
             font_size=int(d.get("font_size", 44)),
             font_family=str(d.get("font_family", "")),
+            text_align=str(d.get("text_align", "center")),
         )

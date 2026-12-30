@@ -164,6 +164,8 @@ class StudioCanvasView(ttk.LabelFrame):
         on_clone_source_set: Callable[[tuple[float, float]], None] | None = None,
         on_zoom_synced: Callable[[int], None] | None = None,
         on_context_action: Callable[[str], None] | None = None,
+        on_gradient_draw: Callable[[str, tuple[float, float], tuple[float, float]], None] | None = None,
+        on_fill_click: Callable[[float, float], None] | None = None,
     ) -> None:
         super().__init__(parent, text="Arbeitsfläche", padding=6)
         self.get_doc = get_doc
@@ -182,6 +184,8 @@ class StudioCanvasView(ttk.LabelFrame):
         self.on_clone_source_set = on_clone_source_set
         self.on_zoom_synced = on_zoom_synced
         self.on_context_action = on_context_action
+        self.on_gradient_draw = on_gradient_draw
+        self.on_fill_click = on_fill_click
 
         self._preview_pil: Image.Image | None = None
         self._preview_photo: ImageTk.PhotoImage | None = None
@@ -189,6 +193,9 @@ class StudioCanvasView(ttk.LabelFrame):
         self._active_tool: str = "select"
         self._zoom_factor: float | None = None
         self._show_grid: bool = False
+        self._show_print_guides: bool = False
+        self._bypass_color_layer_id: str | None = None
+        self._grad_start_rel: tuple[float, float] = (0.0, 0.0)
         self._space_pan_active: bool = False
 
         self._drag_mode: str | None = None
@@ -296,6 +303,14 @@ class StudioCanvasView(ttk.LabelFrame):
         self._show_grid = show
         self.refresh()
 
+    def set_show_print_guides(self, show: bool) -> None:
+        self._show_print_guides = show
+        self.refresh()
+
+    def set_bypass_color_layer(self, layer_id: str | None) -> None:
+        self._bypass_color_layer_id = layer_id
+        self.refresh()
+
     def _event_canvas_xy(self, event: tk.Event) -> tuple[float, float]:
         return float(self.canvas.canvasx(event.x)), float(self.canvas.canvasy(event.y))
 
@@ -351,10 +366,15 @@ class StudioCanvasView(ttk.LabelFrame):
             menu.add_command(label="⤓  Ganz nach hinten", command=lambda: self.on_context_action("send_back"))
             menu.add_separator()
             menu.add_command(label="🎭  Ebenenmaske hinzufügen", command=lambda: self.on_context_action("add_mask"))
+            clip_lbl = "✂  Schnittmaske lösen" if lay.clipped_to_below else "↳  Schnittmaske (In Ebene darunter einpassen)"
+            menu.add_command(label=clip_lbl, command=lambda: self.on_context_action("toggle_clip"))
+            menu.add_command(label="⬇  Mit Ebene darunter zusammenführen (Strg+E)", command=lambda: self.on_context_action("merge_down"))
+            menu.add_command(label="💾  Nur diese Ebene als PNG exportieren…", command=lambda: self.on_context_action("export_layer_png"))
+            menu.add_command(label="✏  Ebene umbenennen…", command=lambda: self.on_context_action("rename"))
             lock_lbl = "🔓  Entsperren" if lay.locked else "🔒  Sperren"
             menu.add_command(label=lock_lbl, command=lambda: self.on_context_action("toggle_lock"))
             menu.add_separator()
-            menu.add_command(label="🗑  Ebene löschen", command=lambda: self.on_context_action("delete"))
+            menu.add_command(label="🗑  Ebene löschen (Entf)", command=lambda: self.on_context_action("delete"))
         else:
             menu.add_command(label="🖼  Foto einfügen (O)", command=lambda: self.on_context_action("add_photo"))
             menu.add_command(label="T  Text hinzufügen (T)", command=lambda: self.on_context_action("add_text"))
@@ -393,6 +413,12 @@ class StudioCanvasView(ttk.LabelFrame):
             fn = self.canvas.create_oval if sel.kind == "ellipse" else self.canvas.create_rectangle
             fn(p0[0], p0[1], p1[0], p1[1], outline="#0b0f15", width=3, tags="sel_overlay")
             fn(p0[0], p0[1], p1[0], p1[1], outline="#38bdf8", width=1.5, dash=(5, 4), tags="sel_overlay")
+        if sel.inverted:
+            rx0, ry0, rw, rh = self._preview_rect
+            self.canvas.create_rectangle(
+                rx0 + 2, ry0 + 2, rx0 + rw - 2, ry0 + rh - 2,
+                outline="#fbbf24", width=2, dash=(6, 4), tags="sel_overlay"
+            )
 
     def _on_motion(self, event: tk.Event) -> None:
         cx, cy = self._event_canvas_xy(event)
@@ -434,6 +460,19 @@ class StudioCanvasView(ttk.LabelFrame):
 
         cx, cy = self._event_canvas_xy(event)
         rel_x, rel_y = self._canvas_to_rel(cx, cy)
+
+        if self._active_tool in ("gradient_linear", "gradient_radial"):
+            rx = max(0.0, min(1.0, rel_x))
+            ry = max(0.0, min(1.0, rel_y))
+            self._drag_mode = "gradient"
+            self._grad_start_rel = (rx, ry)
+            self.canvas.delete("grad_preview")
+            return
+
+        if self._active_tool == "fill_bucket":
+            if 0.0 <= rel_x <= 1.0 and 0.0 <= rel_y <= 1.0 and self.on_fill_click:
+                self.on_fill_click(rel_x, rel_y)
+            return
 
         if self._active_tool in SELECTION_TOOLS:
             rx = max(0.0, min(1.0, rel_x))
@@ -542,6 +581,25 @@ class StudioCanvasView(ttk.LabelFrame):
 
         cx, cy = self._event_canvas_xy(event)
         rel_x, rel_y = self._canvas_to_rel(cx, cy)
+
+        if self._drag_mode == "gradient":
+            self.canvas.delete("grad_preview")
+            p0 = self._rel_to_canvas(*self._grad_start_rel)
+            self.canvas.create_line(p0[0], p0[1], cx, cy, fill="#0b0f15", width=4, tags="grad_preview")
+            self.canvas.create_line(p0[0], p0[1], cx, cy, fill="#fbbf24", width=2, arrow=tk.LAST, tags="grad_preview")
+            self.canvas.create_oval(p0[0] - 4, p0[1] - 4, p0[0] + 4, p0[1] + 4, fill="#14b8a6", outline="#0b0f15", tags="grad_preview")
+            return
+
+        if self._drag_mode == "gradient":
+            self._drag_mode = None
+            self.canvas.delete("grad_preview")
+            cx, cy = self._event_canvas_xy(event)
+            rx, ry = self._canvas_to_rel(cx, cy)
+            end_rel = (max(0.0, min(1.0, rx)), max(0.0, min(1.0, ry)))
+            mode = "radial" if self._active_tool == "gradient_radial" else "linear"
+            if self.on_gradient_draw:
+                self.on_gradient_draw(mode, self._grad_start_rel, end_rel)
+            return
 
         if self._drag_mode == "select_shape":
             rx = max(0.0, min(1.0, rel_x))
@@ -745,7 +803,7 @@ class StudioCanvasView(ttk.LabelFrame):
 
         try:
             pw, ph = self._preview_dims()
-            rendered = LayerEngine.render_image(doc, target_width=pw, target_height=ph, show_checkerboard=True)
+            rendered = LayerEngine.render_image(doc, target_width=pw, target_height=ph, show_checkerboard=True, bypass_color_layer_id=self._bypass_color_layer_id)
             if self._zoom_factor is None:
                 disp = rendered.copy()
                 disp.thumbnail((max(80, cw - 28), max(80, ch - 44)))
@@ -773,6 +831,24 @@ class StudioCanvasView(ttk.LabelFrame):
                     gy = ry0 + disp.height * frac
                     self.canvas.create_line(gx, ry0, gx, ry0 + disp.height, fill="#475569", dash=(3, 3))
                     self.canvas.create_line(rx0, gy, rx0 + disp.width, gy, fill="#475569", dash=(3, 3))
+
+            if self._show_print_guides:
+                # 3mm Beschnitt-Sicherheitsrand (~2.5% rundum) + obere Spiral-Lochzone (~6.5%)
+                bm_x = max(6.0, disp.width * 0.025)
+                bm_y = max(6.0, disp.height * 0.025)
+                self.canvas.create_rectangle(
+                    rx0 + bm_x, ry0 + bm_y, rx0 + disp.width - bm_x, ry0 + disp.height - bm_y,
+                    outline="#f87171", width=1.5, dash=(5, 4),
+                )
+                sp_h = max(14.0, disp.height * 0.065)
+                self.canvas.create_line(
+                    rx0, ry0 + sp_h, rx0 + disp.width, ry0 + sp_h,
+                    fill="#fbbf24", width=1.5, dash=(4, 3),
+                )
+                self.canvas.create_text(
+                    rx0 + bm_x + 4, ry0 + sp_h - 6, anchor=tk.SW,
+                    text="Spiral-Lochzone (freihalten)", fill="#fbbf24", font=("Segoe UI", 7, "bold"),
+                )
 
             # Sichtbare Einrast-Hilfslinien (Smart Guides bei 50%)
             if self._snap_x_active:

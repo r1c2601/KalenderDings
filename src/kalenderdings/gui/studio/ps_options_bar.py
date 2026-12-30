@@ -33,6 +33,8 @@ class PSOptionsBar(tk.Frame):
         on_new_canvas: Callable[[], None] | None = None,
         on_swap_orientation: Callable[[], None] | None = None,
         on_video_frame: Callable[[], None] | None = None,
+        on_selection_invert: Callable[[], None] | None = None,
+        on_print_guides_toggle: Callable[[bool], None] | None = None,
     ) -> None:
         super().__init__(
             parent,
@@ -51,6 +53,8 @@ class PSOptionsBar(tk.Frame):
         self.var_tool_badge = tk.StringVar(value="↖ Schieben (V)")
         self.var_zoom = tk.StringVar(value="Einpassen")
         self.var_grid = tk.BooleanVar(value=False)
+        self.var_print_guides = tk.BooleanVar(value=False)
+        self.var_grad_to_trans = tk.BooleanVar(value=False)
         self.var_brush_px = tk.IntVar(value=24)
         self.var_sel_feather = tk.IntVar(value=4)
 
@@ -126,6 +130,10 @@ class PSOptionsBar(tk.Frame):
             ttk.Button(self, text="✂ Ausbl.", style="Mini.TButton", command=on_selection_hide).pack(
                 side=tk.LEFT, padx=(0, 2)
             )
+        if on_selection_invert:
+            ttk.Button(self, text="⇄ Inv.", style="Mini.TButton", command=on_selection_invert).pack(
+                side=tk.LEFT, padx=(0, 2)
+            )
         if on_selection_clear:
             ttk.Button(self, text="✕", width=2, style="Mini.TButton", command=on_selection_clear).pack(
                 side=tk.LEFT, padx=(0, 5)
@@ -149,6 +157,18 @@ class PSOptionsBar(tk.Frame):
 
         ttk.Checkbutton(
             self, text="Raster", variable=self.var_grid, command=lambda: self.on_grid_toggle(self.var_grid.get())
+        ).pack(side=tk.LEFT, padx=(0, 3))
+        if on_print_guides_toggle:
+            ttk.Checkbutton(
+                self,
+                text="Druck",
+                variable=self.var_print_guides,
+                command=lambda: on_print_guides_toggle(self.var_print_guides.get()),
+            ).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Checkbutton(
+            self,
+            text="→Tr.",
+            variable=self.var_grad_to_trans,
         ).pack(side=tk.LEFT, padx=(0, 4))
 
         ttk.Button(self, text="⚙", style="Gear.TButton", width=3, command=on_open_settings).pack(

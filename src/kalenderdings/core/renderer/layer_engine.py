@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 
 import uuid
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
@@ -54,6 +55,7 @@ class Layer:
     paint_path: Path | None = None
     visible: bool = True
     locked: bool = False
+    clipped_to_below: bool = False
     opacity: float = 1.0
     blend_mode: str = "normal"
     x_rel: float = 0.5
@@ -107,6 +109,7 @@ class Layer:
     text_color: str = "#ffffff"
     font_size: int = 44
     font_family: str = ""
+    text_align: str = "center"  # "left" | "center" | "right"
 
     def active_image_path(self) -> Path | None:
         if self.processed_path and self.processed_path.exists():
@@ -420,6 +423,88 @@ def _apply_rounded_and_feather(im: Image.Image, radius_px: int, feather_px: int)
     return out
 
 
+
+_LAYER_CACHE: OrderedDict[tuple, tuple[Image.Image, int, int]] = OrderedDict()
+_LAYER_CACHE_MAX = 48
+
+
+def _file_sig(p: Path | None) -> tuple[str, int] | None:
+    if p is None:
+        return None
+    try:
+        st = p.stat()
+        return (str(p), st.st_mtime_ns)
+    except OSError:
+        return (str(p), 0)
+
+
+def _layer_cache_key(layer: Layer, canvas_w: int, canvas_h: int, bypass_color: bool) -> tuple:
+    return (
+        canvas_w,
+        canvas_h,
+        bypass_color,
+        layer.kind,
+        _file_sig(layer.image_path),
+        _file_sig(layer.processed_path),
+        _file_sig(layer.mask_path),
+        _file_sig(layer.paint_path),
+        round(layer.width_rel, 4),
+        None if layer.height_rel is None else round(layer.height_rel, 4),
+        round(layer.rotation, 2),
+        round(layer.skew_x, 2),
+        round(layer.skew_y, 2),
+        tuple(round(v, 4) for v in layer.crop_box),
+        layer.crop_focus,
+        layer.border_px,
+        layer.border_color,
+        layer.frame_style,
+        layer.shape,
+        layer.corner_radius,
+        layer.feather_px,
+        layer.fill_color,
+        round(layer.fill_alpha, 3),
+        layer.shadow,
+        round(layer.shadow_opacity, 3),
+        layer.shadow_blur,
+        layer.shadow_dx,
+        layer.shadow_dy,
+        layer.shadow_color,
+        layer.polaroid_style,
+        layer.polaroid_caption,
+        layer.flip_h,
+        layer.flip_v,
+        round(layer.brightness, 3),
+        round(layer.contrast, 3),
+        round(layer.saturation, 3),
+        layer.color_filter,
+        layer.stroke_px,
+        layer.stroke_color,
+        layer.glow_px,
+        layer.glow_color,
+        layer.gradient_overlay,
+        layer.gradient_color1,
+        layer.gradient_color2,
+        round(layer.gradient_opacity, 3),
+        round(layer.gradient_angle, 1),
+        layer.levels_black,
+        round(layer.levels_gamma, 2),
+        layer.levels_white,
+        layer.wb_temp,
+        layer.wb_tint,
+        round(layer.blur_px, 2),
+        layer.sharpen_amount,
+        layer.text,
+        layer.text_color,
+        layer.font_size,
+        layer.font_family,
+        layer.text_align,
+    )
+
+
+def clear_layer_cache() -> None:
+    _LAYER_CACHE.clear()
+
+
 class LayerEngine:
     """Rendert mehrschichtige Dokumente mit Foto-, Text- & Leer-Ebenen, Transparenzeffekten & Rahmen."""
 
@@ -514,12 +599,13 @@ class LayerEngine:
         target_width: int | None = None,
         target_height: int | None = None,
         show_checkerboard: bool = False,
+        bypass_color_layer_id: str | None = None,
     ) -> Image.Image:
         w = target_width or doc.width
         h = target_height or doc.height
         scale = w / max(float(doc.width), 1.0)
-
         is_transparent = doc.bg_transparent or doc.bg_texture == "transparent"
+
         if doc.bg_image_path and doc.bg_image_path.exists():
             with Image.open(doc.bg_image_path) as bg:
                 canvas = ImageOps.fit(
@@ -538,18 +624,53 @@ class LayerEngine:
         else:
             canvas = Image.new("RGBA", (w, h), doc.bg_color)
 
+        last_base_alpha: Image.Image | None = None
+
         for layer in doc.layers:
             if not layer.visible or layer.opacity <= 0.0:
+                if not layer.clipped_to_below:
+                    last_base_alpha = None
                 continue
-            rendered_layer = LayerEngine._render_single_layer(layer, w, h, scale)
+            bypass = bypass_color_layer_id is not None and layer.id == bypass_color_layer_id
+            rendered_layer = LayerEngine._render_single_layer_cached(layer, w, h, scale, bypass_color=bypass)
             if rendered_layer is None:
+                if not layer.clipped_to_below:
+                    last_base_alpha = None
                 continue
             overlay, dest_x, dest_y = rendered_layer
-            canvas = LayerEngine._composite_layer(
-                canvas, overlay, dest_x, dest_y, layer.opacity, layer.blend_mode
-            )
+
+            if layer.clipped_to_below and last_base_alpha is not None:
+                canvas = LayerEngine._composite_layer(
+                    canvas, overlay, dest_x, dest_y, layer.opacity, layer.blend_mode, clip_alpha=last_base_alpha
+                )
+            else:
+                canvas = LayerEngine._composite_layer(
+                    canvas, overlay, dest_x, dest_y, layer.opacity, layer.blend_mode
+                )
+                base_a = Image.new("L", (w, h), 0)
+                base_a.paste(overlay.getchannel("A"), (dest_x, dest_y))
+                last_base_alpha = base_a
 
         return canvas
+
+    @staticmethod
+    def _render_single_layer_cached(
+        layer: Layer, canvas_w: int, canvas_h: int, scale: float, bypass_color: bool = False
+    ) -> tuple[Image.Image, int, int] | None:
+        key = _layer_cache_key(layer, canvas_w, canvas_h, bypass_color)
+        cached = _LAYER_CACHE.get(key)
+        if cached is not None:
+            _LAYER_CACHE.move_to_end(key)
+            card, _old_dx, _old_dy = cached
+            dx = int(canvas_w * layer.x_rel - card.width / 2)
+            dy = int(canvas_h * layer.y_rel - card.height / 2)
+            return card, dx, dy
+        res = LayerEngine._render_single_layer(layer, canvas_w, canvas_h, scale, bypass_color=bypass_color)
+        if res is not None:
+            _LAYER_CACHE[key] = res
+            if len(_LAYER_CACHE) > _LAYER_CACHE_MAX:
+                _LAYER_CACHE.popitem(last=False)
+        return res
 
     @staticmethod
     def render_jpeg_bytes(
@@ -571,7 +692,7 @@ class LayerEngine:
 
     @staticmethod
     def _render_single_layer(
-        layer: Layer, canvas_w: int, canvas_h: int, scale: float
+        layer: Layer, canvas_w: int, canvas_h: int, scale: float, bypass_color: bool = False
     ) -> tuple[Image.Image, int, int] | None:
         # 0. MAL-EBENE (Transparente RGBA-Pinsel-Ebene)
         if layer.kind == "paint":
@@ -671,14 +792,16 @@ class LayerEngine:
             dy = int(canvas_h * layer.y_rel - card.height / 2)
             return card, dx, dy
 
-        # 2. TEXT-EBENE (mit exaktem bbox-Offset -> schneidet Buchstaben & Zahlen NIE unten ab!)
+        # 2. TEXT-EBENE (mehrzeilig + Ausrichtung + exakter bbox-Offset -> schneidet NIE ab!)
         if layer.kind == "text":
             if not layer.text.strip():
                 return None
             font = _load_font(max(12, int(layer.font_size * scale)), layer.font_family)
+            align = layer.text_align if layer.text_align in ("left", "center", "right") else "center"
+            spacing = max(4, int(layer.font_size * scale * 0.18))
             tmp = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
             draw = ImageDraw.Draw(tmp)
-            bbox = draw.textbbox((0, 0), layer.text, font=font)
+            bbox = draw.multiline_textbbox((0, 0), layer.text, font=font, spacing=spacing, align=align)
             pad = max(10, int(14 * scale))
             tw = max(12, int(bbox[2] - bbox[0]) + 2 * pad)
             th = max(12, int(bbox[3] - bbox[1]) + 2 * pad)
@@ -691,8 +814,12 @@ class LayerEngine:
                 sh_rgb = _hex_to_rgb(layer.shadow_color)
                 sx_off = int(round(layer.shadow_dx * scale * 0.5))
                 sy_off = int(round(layer.shadow_dy * scale * 0.5))
-                cdraw.text((tx + sx_off, ty + sy_off), layer.text, font=font, fill=(*sh_rgb, sa))
-            cdraw.text((tx, ty), layer.text, font=font, fill=layer.text_color)
+                cdraw.multiline_text(
+                    (tx + sx_off, ty + sy_off), layer.text, font=font, fill=(*sh_rgb, sa), spacing=spacing, align=align
+                )
+            cdraw.multiline_text(
+                (tx, ty), layer.text, font=font, fill=layer.text_color, spacing=spacing, align=align
+            )
             card = _apply_layer_mask(card, layer.mask_path)
             card = _apply_layer_styles(card, layer, scale)
             if abs(layer.skew_x) > 0.1 or abs(layer.skew_y) > 0.1:
@@ -723,7 +850,8 @@ class LayerEngine:
         cb = max(ct + 0.05, min(1.0, cb))
         iw, ih = im.size
         im = im.crop((int(iw * cl), int(ih * ct), int(iw * cr), int(ih * cb)))
-        im = _apply_color_adjustments(im, layer)
+        if not bypass_color:
+            im = _apply_color_adjustments(im, layer)
 
         effective_frame = "polaroid" if layer.polaroid_style else layer.frame_style
         target_w = max(24, int(canvas_w * layer.width_rel))
@@ -826,17 +954,17 @@ class LayerEngine:
         dest_y: int,
         opacity: float,
         blend_mode: str,
+        clip_alpha: Image.Image | None = None,
     ) -> Image.Image:
         full_ov = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
         full_ov.paste(overlay, (dest_x, dest_y), overlay)
-
+        if clip_alpha is not None:
+            full_ov.putalpha(ImageChops.multiply(full_ov.getchannel("A"), clip_alpha))
         if opacity < 0.999:
             alpha = full_ov.getchannel("A").point(lambda a: int(a * max(0.0, min(1.0, opacity))))
             full_ov.putalpha(alpha)
-
         if blend_mode == "normal":
             return Image.alpha_composite(canvas, full_ov)
-
         blended_rgb = _apply_blend(canvas.convert("RGB"), full_ov.convert("RGB"), blend_mode)
         blended_rgba = blended_rgb.convert("RGBA")
         blended_rgba.putalpha(full_ov.getchannel("A"))
@@ -927,7 +1055,9 @@ class LayerEngine:
             font = _load_font(max(12, int(layer.font_size)), layer.font_family)
             tmp = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
             draw = ImageDraw.Draw(tmp)
-            bbox = draw.textbbox((0, 0), layer.text, font=font)
+            align = layer.text_align if layer.text_align in ('left', 'center', 'right') else 'center'
+            spacing = max(4, int(layer.font_size * 0.18))
+            bbox = draw.multiline_textbbox((0, 0), layer.text, font=font, spacing=spacing, align=align)
             pad = 14
             tw = max(12.0, float(int(bbox[2] - bbox[0]) + 2 * pad))
             th = max(12.0, float(int(bbox[3] - bbox[1]) + 2 * pad))

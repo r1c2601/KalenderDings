@@ -1,6 +1,13 @@
-# KalenderDings v1.2.1
+# KalenderDings v1.3.0
 
 Desktop-Kalendergenerator für **A4 bis A0** im ultrachicken Darkmode – mit eigenem **Flieger-Tauben-Logo (`kalenderdings.ico` + `kalenderpiep.png`)**, 3-Sekunden-Splashscreen, voll maximier- & ablegbarem **Photoshop-Studio**, Transparenz-/Frame-Effekten, Studio-Vorlagen und 14-Seiten-PDF.
+
+## Neu in v1.3.0 (Füll-/Verlaufswerkzeug, Auswahl umkehren, Schnittmaske, Auto-Palette, Druck-Ampel & .ics)
+- **Füll- & Verlaufswerkzeug (`G`, `fill_engine.py`):** Neue Werkzeug-Gruppe **`🪣 Füll.▾`** links – Linear- und Radial-Verlauf direkt per Mauslinie auf der Arbeitsfläche aufziehen (inkl. `→Tr.` für Farbe→Transparent) sowie Vollton-Fülleimer. Respektiert aktive Auswahlen exakt.
+- **Auswahl umkehren (`Strg+Shift+I` / `⇄ Inv.`) & Copy/Paste (`Strg+C` / `Strg+V`):** Invertierte Auswahlen zeigen zusätzlich eine äußere Ameisenlinie (ideal für runde Buttons); `Strg+C` kopiert den ausgewählten Bereich, `Strg+V` fügt sowohl kopierte Auswahlen als auch Screenshots/Bilder direkt aus der Windows-Zwischenablage als neue Ebene ein.
+- **Schnittmaske / Clipping Mask & Zusammenführen (`Strg+E`):** Per Rechtsklick eine Ebene (z. B. Foto) exakt in die darunterliegende Form oder Schrift einpassen (frei verschieb-/zoombar!) sowie Ebenen per `Strg+E` zusammenführen oder einzeln als transparentes PNG exportieren.
+- **Mehrzeiliger Text, Auto-Palette, Vorher/Nachher & Ebenen-Cache:** Text-Editor mit Zeilenumbrüchen & Ausrichtung, 5-Farben-Auto-Palette aus dem Bild (`🎨 Palette`), Vorher/Nachher-Button im Filter-Labor (`👁 Original`), Doppelklick zum Umbenennen in der Ebenenliste und LRU-Ebenen-Cache für flüssige Performance.
+- **Druck-Ampel (A4–A0), Beschnitt-/Spiral-Overlay & `.ics`-Import:** Live-DPI-Ampel im Hauptfenster (🟢/🟡/🔴), einblendbare 3-mm-Beschnitt- & Spiral-Lochzone (`Druck`-Haken im Studio) und direkter `.ics`-Terminimport im 3-Spalten-Termineditor.
 
 ## Hotfix v1.2.1 (Unbeschnittener Seiten-Hintergrund, `Entf` löscht Ebenen & PS-Ebenenleiste)
 - **Kein Abschneiden mehr auf der Vorderseite (`studio_window.py`):** Bestehende Seitenbilder (z. B. breite Banner auf dem Hochkant-Deckblatt) werden im Studio unbeschnitten im Original-Seitenverhältnis eingepasst statt formatfüllend abgeschnitten.

@@ -16,6 +16,7 @@ class SelectionShape:
     box: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
     points: list[tuple[float, float]] = field(default_factory=list)
     feather_px: int = 0
+    inverted: bool = False
 
     def is_valid(self) -> bool:
         if self.kind == "lasso":
@@ -64,6 +65,9 @@ def build_selection_mask_for_layer(
     if selection.feather_px > 0:
         radius = max(0.8, selection.feather_px * (mw / max(1.0, bw * doc_width)))
         sel_img = sel_img.filter(ImageFilter.GaussianBlur(radius=min(radius, 90.0)))
+
+    if selection.inverted:
+        sel_img = ImageChops.invert(sel_img)
     return sel_img
 
 
@@ -77,7 +81,6 @@ def apply_selection_to_mask(
     ensure_white_mask(mask_path, size=(1024, 1024))
     with Image.open(mask_path) as src:
         mask = src.convert("L")
-
     sel_l = build_selection_mask_for_layer(
         selection, layer_box_rel, mask_size=mask.size, doc_width=doc_width
     )
@@ -86,6 +89,5 @@ def apply_selection_to_mask(
     else:
         inv_sel = ImageChops.invert(sel_l)
         out = ImageChops.multiply(mask, inv_sel)
-
     out.save(mask_path, format="PNG")
     return mask_path

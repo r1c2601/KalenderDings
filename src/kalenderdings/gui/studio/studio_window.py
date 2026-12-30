@@ -25,10 +25,21 @@ from kalenderdings.core.renderer.cutout import (
     magic_wand_cutout,
     removebg_api_cutout,
 )
+from PIL import Image, ImageChops, ImageGrab
+
+from kalenderdings.core.renderer.fill_engine import (
+    apply_fill_to_paint_layer,
+    apply_gradient_to_paint_layer,
+)
 from kalenderdings.core.renderer.layer_engine import Layer, LayerDocument, LayerEngine
+from kalenderdings.core.renderer.palette_extractor import extract_dominant_colors
 from kalenderdings.core.renderer.package_io import export_studio_flat, load_kdsd, save_kdsd
 from kalenderdings.core.renderer.project_store import StudioProjectStore
-from kalenderdings.core.renderer.selection_engine import SelectionShape, apply_selection_to_mask
+from kalenderdings.core.renderer.selection_engine import (
+    SelectionShape,
+    apply_selection_to_mask,
+    build_selection_mask_for_layer,
+)
 from kalenderdings.core.renderer.studio_templates import apply_studio_template
 from kalenderdings.core.settings_store import SettingsStore
 from kalenderdings.gui.settings_dialog import SettingsDialog
@@ -38,7 +49,11 @@ from kalenderdings.gui.studio.crop_dialog import CropDialog
 from kalenderdings.gui.studio.ps_options_bar import PSOptionsBar
 from kalenderdings.gui.studio.ps_right_dock import PSRightDock
 from kalenderdings.gui.studio.ps_toolbar import PSToolbar
-from kalenderdings.gui.studio.studio_dialogs import NewCanvasDialog, ShortcutsDialog
+from kalenderdings.gui.studio.studio_dialogs import (
+    MultilineTextDialog,
+    NewCanvasDialog,
+    ShortcutsDialog,
+)
 from kalenderdings.gui.studio.video_frame_dialog import VideoFrameDialog
 from kalenderdings.gui.theme import PALETTE, apply_ultrachic_theme
 
@@ -139,6 +154,7 @@ class CollageDialog(tk.Toplevel):
         self._is_fullscreen = False
         self._active_selection: SelectionShape | None = None
         self._transform_snapshot: LayerDocument | None = None
+        self._copied_selection_path: Path | None = None
 
         doc_w, doc_h = canvas_size if canvas_size else (1600, 1200)
         self._pending_new_page_bg: Path | None = None
@@ -222,6 +238,8 @@ class CollageDialog(tk.Toplevel):
             on_new_canvas=self._open_new_canvas_dialog,
             on_swap_orientation=self._swap_canvas_orientation,
             on_video_frame=self._open_video_frame_dialog,
+            on_selection_invert=self._invert_selection,
+            on_print_guides_toggle=lambda v: self.canvas_view.set_show_print_guides(v),
         )
         self.options_bar.pack(side=tk.TOP, fill=tk.X, padx=8, pady=(6, 4))
 
@@ -321,6 +339,10 @@ class CollageDialog(tk.Toplevel):
             on_pick_shadow_color=lambda: self._pick_style_color("shadow_color"),
             on_toggle_vis_idx=self._toggle_visibility_idx,
             on_reorder_layer=self._reorder_layer,
+            on_rename_layer=self._rename_layer,
+            on_extract_palette=self._extract_doc_palette,
+            on_pick_palette_color=self._apply_palette_color,
+            on_toggle_before_after=self._toggle_before_after,
         )
         self.right_dock.pack(side=tk.RIGHT, fill=tk.Y, padx=(8, 0))
 
@@ -347,6 +369,8 @@ class CollageDialog(tk.Toplevel):
             ),
             on_zoom_synced=self._sync_zoom_controls,
             on_context_action=self._on_context_action,
+            on_gradient_draw=self._on_gradient_draw,
+            on_fill_click=self._on_fill_click,
         )
         self.canvas_view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
@@ -404,6 +428,15 @@ class CollageDialog(tk.Toplevel):
             self._add_text_layer()
         elif action == "swap_ori":
             self._swap_canvas_orientation()
+        elif action == "toggle_clip":
+            self._toggle_clip_to_below()
+        elif action == "merge_down":
+            self._merge_layer_down()
+        elif action == "export_layer_png":
+            self._export_single_layer_png()
+        elif action == "rename":
+            if self.selected_layer_idx is not None:
+                self._rename_layer(self.selected_layer_idx)
 
     def _bring_to_front(self) -> None:
         if self.selected_layer_idx is None or self.selected_layer_idx >= len(self.doc.layers) - 1:
@@ -555,6 +588,14 @@ class CollageDialog(tk.Toplevel):
         self.bind("<Control-J>", lambda _e: self._duplicate_layer())
         self.bind("<Control-d>", lambda _e: self._clear_selection_or_layer())
         self.bind("<Control-D>", lambda _e: self._clear_selection_or_layer())
+        self.bind("<Control-Shift-i>", lambda _e: self._invert_selection())
+        self.bind("<Control-Shift-I>", lambda _e: self._invert_selection())
+        self.bind("<Control-e>", lambda _e: self._merge_layer_down())
+        self.bind("<Control-E>", lambda _e: self._merge_layer_down())
+        self.bind("<Control-c>", self._on_copy_shortcut)
+        self.bind("<Control-C>", self._on_copy_shortcut)
+        self.bind("<Control-v>", self._on_paste_shortcut)
+        self.bind("<Control-V>", self._on_paste_shortcut)
 
         # Adobe Zoom-Shortcuts
         self.bind("<Control-Key-0>", lambda _e: self._zoom_fit())
@@ -590,6 +631,7 @@ class CollageDialog(tk.Toplevel):
             ("m", "select_rect"),
             ("l", "select_lasso"),
             ("s", "clone"),
+            ("g", "gradient_linear"),
             ("o", "add_photo"),
             ("n", "add_empty"),
             ("b", "brush"),
@@ -776,6 +818,21 @@ class CollageDialog(tk.Toplevel):
             self.canvas_view.set_tool("clone")
             self.options_bar.set_tool_badge("🩹 Stempel (S)")
             self.var_status.set("🩹 Alt+Klick = Quelle, Ziehen = Stempeln")
+        elif tool_key == "gradient_linear":
+            self.toolbar.set_active_tool("gradient_linear")
+            self.canvas_view.set_tool("gradient_linear")
+            self.options_bar.set_tool_badge("🌈 Verlauf (G)")
+            self.var_status.set("🌈 Linie ziehen = Linearer Verlauf (respektiert Auswahl)")
+        elif tool_key == "gradient_radial":
+            self.toolbar.set_active_tool("gradient_radial")
+            self.canvas_view.set_tool("gradient_radial")
+            self.options_bar.set_tool_badge("◎ Radial")
+            self.var_status.set("◎ Von Mitte nach außen ziehen = Radialer Verlauf")
+        elif tool_key == "fill_bucket":
+            self.toolbar.set_active_tool("fill_bucket")
+            self.canvas_view.set_tool("fill_bucket")
+            self.options_bar.set_tool_badge("🪣 Fülleimer")
+            self.var_status.set("🪣 Klick füllt mit Pinselfarbe (respektiert Auswahl)")
         elif tool_key == "add_photo":
             self._add_photo_layers()
         elif tool_key == "add_empty":
@@ -881,12 +938,16 @@ class CollageDialog(tk.Toplevel):
         lay = self.doc.layers[idx]
         if lay.kind != "text" or lay.locked:
             return
-        new_txt = simpledialog.askstring("Text bearbeiten", "Neuer Text:", initialvalue=lay.text, parent=self)
-        if new_txt is not None and new_txt.strip():
+
+        def _apply(text: str, align: str) -> None:
             self._push_undo()
-            lay.text = new_txt.strip()
-            lay.name = f"Text: {lay.text[:16]}"
+            lay.text = text
+            lay.text_align = align
+            first_line = text.splitlines()[0] if text.splitlines() else text
+            lay.name = f"Text: {first_line[:16]}"
             self._sync_ui()
+
+        MultilineTextDialog(self, initial_text=lay.text, initial_align=lay.text_align, on_apply=_apply)
 
     def _set_brush_size(self, px: int) -> None:
         val = max(4, min(220, int(px)))
@@ -1197,26 +1258,26 @@ class CollageDialog(tk.Toplevel):
         self._sync_ui()
 
     def _add_text_layer(self) -> None:
-        txt = simpledialog.askstring(
-            "Text-Ebene (T)", "Text eingeben:", initialvalue="Unvergessliche Momente", parent=self
-        )
-        if not txt or not txt.strip():
-            return
-        self._push_undo()
-        self.doc.layers.append(
-            Layer(
-                name=f"Text: {txt.strip()[:16]}",
-                kind="text",
-                text=txt.strip(),
-                x_rel=0.5,
-                y_rel=0.88,
-                font_size=54,
-                text_color="#ffffff",
-                shadow=True,
+        def _apply(text: str, align: str) -> None:
+            self._push_undo()
+            first_line = text.splitlines()[0] if text.splitlines() else text
+            self.doc.layers.append(
+                Layer(
+                    name=f"Text: {first_line[:16]}",
+                    kind="text",
+                    text=text,
+                    text_align=align,
+                    x_rel=0.5,
+                    y_rel=0.82,
+                    font_size=54,
+                    text_color="#ffffff",
+                    shadow=True,
+                )
             )
-        )
-        self.selected_layer_idx = len(self.doc.layers) - 1
-        self._sync_ui()
+            self.selected_layer_idx = len(self.doc.layers) - 1
+            self._sync_ui()
+
+        MultilineTextDialog(self, initial_text="Unvergessliche Momente", initial_align="center", on_apply=_apply)
 
     def _duplicate_layer(self) -> None:
         lay = self._get_selected_layer()
@@ -1674,3 +1735,274 @@ class CollageDialog(tk.Toplevel):
             self.destroy()
         except Exception as exc:
             messagebox.showerror("Collage-Fehler", str(exc), parent=self)
+
+    # --- v1.3.0: Auswahl umkehren, Füllen/Verlauf, Copy/Paste, Schnittmaske, Zusammenführen, Palette, Vorher/Nachher ---
+    def _invert_selection(self) -> None:
+        if self._active_selection is None or not self._active_selection.is_valid():
+            self.var_status.set("Keine aktive Auswahl zum Umkehren.")
+            return
+        self._active_selection.inverted = not self._active_selection.inverted
+        lbl = "invertiert (Äußeres gewählt)" if self._active_selection.inverted else "normal (Inneres gewählt)"
+        self.var_status.set(f"⇄ Auswahl {lbl} – Entf blendet jetzt diesen Bereich aus.")
+        self.canvas_view.refresh()
+
+    def _ensure_paint_target_layer(self, label_prefix: str = "Ebene") -> Layer:
+        lay = self._get_selected_layer()
+        if lay is not None and lay.kind == "paint" and not lay.locked and lay.paint_path and lay.paint_path.exists():
+            new_p = self.app_data_dir / "images" / f"paint_{lay.id}_{uuid.uuid4().hex[:6]}.png"
+            shutil.copy2(lay.paint_path, new_p)
+            lay.paint_path = new_p
+            return lay
+        p_id = uuid.uuid4().hex[:8]
+        p_path = self.app_data_dir / "images" / f"paint_{p_id}.png"
+        ensure_paint_canvas(p_path, size=(self.doc.width, self.doc.height))
+        count = sum(1 for l in self.doc.layers if l.kind == "paint") + 1
+        new_lay = Layer(
+            name=f"{label_prefix} {count}",
+            kind="paint",
+            paint_path=p_path,
+            x_rel=0.5,
+            y_rel=0.5,
+            width_rel=1.0,
+            height_rel=1.0,
+            shadow=False,
+            border_px=0,
+        )
+        self.doc.layers.append(new_lay)
+        self.selected_layer_idx = len(self.doc.layers) - 1
+        return new_lay
+
+    def _on_gradient_draw(self, mode: str, start_rel: tuple[float, float], end_rel: tuple[float, float]) -> None:
+        self._push_undo()
+        lay = self._ensure_paint_target_layer("Verlauf")
+        assert lay.paint_path is not None
+        c1 = self.right_dock.var_brush_color.get() or "#14b8a6"
+        c2 = self.doc.bg_color or "#161e2a"
+        to_trans = bool(self.options_bar.var_grad_to_trans.get())
+        opacity = float(self.right_dock.var_brush_opacity.get()) / 100.0
+        box = self.canvas_view.layer_box_rel(lay)
+        if self._active_selection is not None:
+            self._active_selection.feather_px = self.options_bar.selection_feather_px()
+        apply_gradient_to_paint_layer(
+            lay.paint_path,
+            start_rel=start_rel,
+            end_rel=end_rel,
+            color1_hex=c1,
+            color2_hex=c2,
+            mode=mode,
+            to_transparent=to_trans,
+            opacity=opacity,
+            canvas_size=(self.doc.width, self.doc.height),
+            selection=self._active_selection,
+            layer_box_rel=box,
+            doc_width=self.doc.width,
+        )
+        self.var_status.set(f"🌈 {'Radialer' if mode == 'radial' else 'Linearer'} Verlauf angewendet.")
+        self._sync_ui()
+
+    def _on_fill_click(self, _rel_x: float, _rel_y: float) -> None:
+        self._push_undo()
+        lay = self._ensure_paint_target_layer("Füllung")
+        assert lay.paint_path is not None
+        c1 = self.right_dock.var_brush_color.get() or "#14b8a6"
+        opacity = float(self.right_dock.var_brush_opacity.get()) / 100.0
+        box = self.canvas_view.layer_box_rel(lay)
+        if self._active_selection is not None:
+            self._active_selection.feather_px = self.options_bar.selection_feather_px()
+        apply_fill_to_paint_layer(
+            lay.paint_path,
+            color_hex=c1,
+            opacity=opacity,
+            canvas_size=(self.doc.width, self.doc.height),
+            selection=self._active_selection,
+            layer_box_rel=box,
+            doc_width=self.doc.width,
+        )
+        self.var_status.set(f"🪣 Mit {c1} gefüllt.")
+        self._sync_ui()
+
+    def _on_copy_shortcut(self, event: tk.Event) -> None:
+        if self._is_text_input_focused(event):
+            return
+        if self._active_selection is None or not self._active_selection.is_valid():
+            return
+        # Aktuelles Rendering innerhalb der Auswahl ausschneiden & als interne Kopie merken
+        rendered = LayerEngine.render_image(self.doc, self.doc.width, self.doc.height, show_checkerboard=False)
+        self._active_selection.feather_px = self.options_bar.selection_feather_px()
+        sel_m = build_selection_mask_for_layer(
+            self._active_selection, (0.0, 0.0, 1.0, 1.0), mask_size=rendered.size, doc_width=self.doc.width
+        )
+        out = rendered.convert("RGBA")
+        out.putalpha(ImageChops.multiply(out.getchannel("A"), sel_m))
+        bbox = out.getbbox()
+        if bbox is None:
+            return
+        cropped = out.crop(bbox)
+        p = self.app_data_dir / "images" / f"sel_copy_{uuid.uuid4().hex[:6]}.png"
+        cropped.save(p, format="PNG")
+        self._copied_selection_path = p
+        self.var_status.set("📋 Auswahl kopiert – mit Strg+V als neue Ebene einfügen!")
+
+    def _on_paste_shortcut(self, event: tk.Event) -> None:
+        if self._is_text_input_focused(event):
+            return
+        # 1. Zuerst prüfen, ob ein Bild in der Windows-Zwischenablage liegt (z. B. Snipping Tool)
+        try:
+            clip = ImageGrab.grabclipboard()
+        except Exception:
+            clip = None
+        if isinstance(clip, Image.Image):
+            self._push_undo()
+            p = self.app_data_dir / "images" / f"studio_paste_{uuid.uuid4().hex[:6]}.png"
+            clip.convert("RGBA").save(p, format="PNG")
+            self.doc.layers.append(
+                Layer(
+                    name="Zwischenablage",
+                    kind="image",
+                    image_path=p,
+                    x_rel=0.5,
+                    y_rel=0.5,
+                    width_rel=0.55,
+                    height_rel=None,
+                    border_px=0,
+                    shadow=False,
+                )
+            )
+            self.selected_layer_idx = len(self.doc.layers) - 1
+            self.var_status.set("📋 Bild aus Zwischenablage als Ebene eingefügt!")
+            self._sync_ui()
+            return
+        # 2. Sonst intern kopierte Auswahl (Strg+C) einfügen
+        if self._copied_selection_path and self._copied_selection_path.exists():
+            self._push_undo()
+            self.doc.layers.append(
+                Layer(
+                    name="Auswahl-Kopie",
+                    kind="image",
+                    image_path=self._copied_selection_path,
+                    x_rel=0.52,
+                    y_rel=0.52,
+                    width_rel=0.45,
+                    height_rel=None,
+                    border_px=0,
+                    shadow=False,
+                )
+            )
+            self.selected_layer_idx = len(self.doc.layers) - 1
+            self.var_status.set("📋 Kopierte Auswahl als neue Ebene eingefügt!")
+            self._sync_ui()
+
+    def _toggle_clip_to_below(self) -> None:
+        lay = self._get_selected_layer()
+        if not lay or self.selected_layer_idx is None or self.selected_layer_idx == 0:
+            messagebox.showinfo(
+                "Schnittmaske",
+                "Für eine Schnittmaske muss eine andere Ebene (z. B. Kreis, Rahmen oder Text) direkt darunter liegen.",
+                parent=self,
+            )
+            return
+        self._push_undo()
+        lay.clipped_to_below = not lay.clipped_to_below
+        self.var_status.set(
+            f"↳ Schnittmaske für '{lay.name}' {'aktiviert' if lay.clipped_to_below else 'gelöst'}."
+        )
+        self._sync_ui()
+
+    def _merge_layer_down(self) -> None:
+        idx = self.selected_layer_idx
+        if idx is None or idx <= 0 or idx >= len(self.doc.layers):
+            self.var_status.set("Keine Ebene darunter zum Zusammenführen.")
+            return
+        top_lay = self.doc.layers[idx]
+        bot_lay = self.doc.layers[idx - 1]
+        if top_lay.locked or bot_lay.locked:
+            messagebox.showinfo("Gesperrt", "Eine der beiden Ebenen ist gesperrt (🔒).", parent=self)
+            return
+        self._push_undo()
+        temp_doc = LayerDocument(
+            width=self.doc.width,
+            height=self.doc.height,
+            bg_transparent=True,
+            bg_texture="transparent",
+            layers=[copy.deepcopy(bot_lay), copy.deepcopy(top_lay)],
+        )
+        merged_im = LayerEngine.render_image(temp_doc, self.doc.width, self.doc.height, show_checkerboard=False)
+        out_p = self.app_data_dir / "images" / f"merged_{uuid.uuid4().hex[:8]}.png"
+        merged_im.save(out_p, format="PNG")
+        merged_layer = Layer(
+            name=f"{bot_lay.name} + {top_lay.name}"[:28],
+            kind="image",
+            image_path=out_p,
+            x_rel=0.5,
+            y_rel=0.5,
+            width_rel=1.0,
+            height_rel=1.0,
+            border_px=0,
+            shadow=False,
+        )
+        self.doc.layers[idx - 1 : idx + 1] = [merged_layer]
+        self.selected_layer_idx = idx - 1
+        self.var_status.set("⬇ Ebenen zusammengeführt (Strg+E).")
+        self._sync_ui()
+
+    def _export_single_layer_png(self) -> None:
+        lay = self._get_selected_layer()
+        if not lay:
+            return
+        out = filedialog.asksaveasfilename(
+            title="Einzelne Ebene als PNG exportieren",
+            defaultextension=".png",
+            initialfile=f"{lay.name.replace(' ', '_')}.png",
+            filetypes=[("PNG (Transparent)", "*.png")],
+            parent=self,
+        )
+        if not out:
+            return
+        temp_doc = LayerDocument(
+            width=self.doc.width,
+            height=self.doc.height,
+            bg_transparent=True,
+            bg_texture="transparent",
+            layers=[copy.deepcopy(lay)],
+        )
+        im = LayerEngine.render_image(temp_doc, self.doc.width, self.doc.height, show_checkerboard=False)
+        bbox = im.getbbox()
+        if bbox:
+            im = im.crop(bbox)
+        im.save(Path(out), format="PNG", optimize=True)
+        self.var_status.set(f"💾 Ebene als PNG exportiert: {Path(out).name}")
+
+    def _rename_layer(self, idx: int) -> None:
+        if not (0 <= idx < len(self.doc.layers)):
+            return
+        lay = self.doc.layers[idx]
+        new_name = simpledialog.askstring("Ebene umbenennen", "Neuer Ebenenname:", initialvalue=lay.name, parent=self)
+        if new_name and new_name.strip():
+            self._push_undo()
+            lay.name = new_name.strip()
+            self._sync_ui()
+
+    def _extract_doc_palette(self) -> list[str]:
+        pw, ph = self.doc.scaled_size(240)
+        im = LayerEngine.render_image(self.doc, pw, ph, show_checkerboard=False)
+        colors = extract_dominant_colors(im, count=5)
+        self.var_status.set("🎨 5 dominante Bildfarben ausgelesen!")
+        return colors
+
+    def _apply_palette_color(self, hex_color: str) -> None:
+        self.right_dock.set_brush_color(hex_color)
+        lay = self._get_selected_layer()
+        if lay is not None and not lay.locked:
+            self._push_undo()
+            if lay.kind == "text":
+                lay.text_color = hex_color
+            elif lay.kind == "empty":
+                lay.fill_color = hex_color
+            else:
+                lay.border_color = hex_color
+            self._sync_ui()
+        self.var_status.set(f"🎨 Palettenfarbe {hex_color} übernommen.")
+
+    def _toggle_before_after(self, show_original: bool) -> None:
+        lay = self._get_selected_layer()
+        self.canvas_view.set_bypass_color_layer(lay.id if (show_original and lay) else None)

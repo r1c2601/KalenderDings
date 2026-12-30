@@ -32,6 +32,7 @@ from kalenderdings.core.models import (
     PaperFormat,
 )
 from kalenderdings.core.paths import seed_initial_data
+from kalenderdings.core.renderer.dpi_checker import evaluate_print_dpi
 from kalenderdings.core.renderer.layer_engine import LayerEngine, compute_page_canvas_size
 from kalenderdings.core.renderer.package_io import load_kdgd, load_kdsd, save_kdgd
 from kalenderdings.core.renderer.pdf_engine import MONTH_SHORT_DE, PDFCalendarRenderer
@@ -452,13 +453,20 @@ class KalenderDingsApp(tk.Tk):
             side=tk.RIGHT
         )
 
+        self.lbl_dpi_status = ttk.Label(
+            lf_col,
+            text="Druck-Check: Kein Bild",
+            style="Muted.TLabel",
+            wraplength=220,
+        )
+        self.lbl_dpi_status.pack(anchor=tk.W, pady=(4, 2))
         self.lbl_events_info = ttk.Label(
             lf_col,
             text="Eigene Termine: 0 aktiv",
             style="Muted.TLabel",
             wraplength=220,
         )
-        self.lbl_events_info.pack(anchor=tk.W, pady=(4, 0))
+        self.lbl_events_info.pack(anchor=tk.W, pady=(2, 0))
 
     def _reload_providers(self) -> None:
         settings = self.settings_store.load()
@@ -774,6 +782,19 @@ class KalenderDingsApp(tk.Tk):
                                     font=("Segoe UI", max(6, int(page_w * 0.014))),
                                 )
 
+        active_img = self.back_images.get(month) if side == "back" else self.month_images.get(month)
+        dpi_info = evaluate_print_dpi(
+            active_img,
+            paper_format=tpl.paper_format.value,
+            orientation=tpl.orientation.value,
+            month=month,
+            side=side,
+            layout_style=tpl.layout_style,
+        )
+        dpi_fg = {"green": PALETTE["teal_bright"], "yellow": PALETTE["amber_hover"], "red": "#f87171"}.get(
+            dpi_info.level, PALETTE["fg_muted"]
+        )
+        self.lbl_dpi_status.configure(text=dpi_info.label, foreground=dpi_fg)
         self.lbl_events_info.configure(
             text=f"Eigene Termine: {len(self.current_events)} aktiv"
             + (f" ({self.current_events_name})" if self.current_events_name else "")
