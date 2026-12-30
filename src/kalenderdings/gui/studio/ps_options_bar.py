@@ -10,7 +10,7 @@ from kalenderdings.gui.theme import PALETTE
 
 
 class PSOptionsBar(tk.Frame):
-    """Horizontale Photoshop-Optionsleiste oben: Datei (.kdsd/Export), Werkzeug-Badge, Vorlagen, Raster, Zoom, Undo/Redo, F11, ⚙."""
+    """Horizontale Photoshop-Optionsleiste oben: Datei (.kdsd/Export), Werkzeug, Ø, Auswahl-Aktionen, Vorlagen, Zoom, Undo/Redo, F11, ⚙."""
 
     def __init__(
         self,
@@ -27,6 +27,9 @@ class PSOptionsBar(tk.Frame):
         on_toggle_fullscreen: Callable[[], None],
         on_open_settings: Callable[[], None],
         on_brush_size_change: Callable[[int], None] | None = None,
+        on_selection_keep: Callable[[], None] | None = None,
+        on_selection_hide: Callable[[], None] | None = None,
+        on_selection_clear: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(
             parent,
@@ -40,12 +43,13 @@ class PSOptionsBar(tk.Frame):
         self.on_apply_layout = on_apply_layout
         self.on_zoom_change = on_zoom_change
         self.on_grid_toggle = on_grid_toggle
+        self.on_brush_size_change = on_brush_size_change
 
         self.var_tool_badge = tk.StringVar(value="↖ Schieben (V)")
         self.var_zoom = tk.StringVar(value="Einpassen")
         self.var_grid = tk.BooleanVar(value=False)
         self.var_brush_px = tk.IntVar(value=24)
-        self.on_brush_size_change = on_brush_size_change
+        self.var_sel_feather = tk.IntVar(value=4)
 
         file_mb = tk.Menubutton(
             self,
@@ -55,7 +59,7 @@ class PSOptionsBar(tk.Frame):
             activebackground=PALETTE["teal"],
             activeforeground="#061316",
             relief=tk.FLAT,
-            padx=8,
+            padx=7,
             pady=3,
             font=("Segoe UI", 8, "bold"),
             cursor="hand2",
@@ -73,7 +77,7 @@ class PSOptionsBar(tk.Frame):
         file_menu.add_separator()
         file_menu.add_command(label="🖼 Flach exportieren (.png / .jpg / .webp / .pdf)…", command=on_export_flat)
         file_mb.configure(menu=file_menu)
-        file_mb.pack(side=tk.LEFT, padx=(0, 6))
+        file_mb.pack(side=tk.LEFT, padx=(0, 5))
 
         tk.Label(
             self,
@@ -81,7 +85,7 @@ class PSOptionsBar(tk.Frame):
             bg="#143336",
             fg=PALETTE["teal_bright"],
             font=("Segoe UI", 8, "bold"),
-            padx=7,
+            padx=6,
             pady=2,
         ).pack(side=tk.LEFT, padx=(0, 5))
 
@@ -89,63 +93,86 @@ class PSOptionsBar(tk.Frame):
             side=tk.LEFT, padx=(0, 2)
         )
         sp_b = ttk.Spinbox(
-            self,
-            from_=4,
-            to=220,
-            increment=2,
-            textvariable=self.var_brush_px,
-            width=4,
-            command=self._emit_brush_size,
+            self, from_=4, to=220, increment=2, textvariable=self.var_brush_px, width=4, command=self._emit_brush_size
         )
-        sp_b.pack(side=tk.LEFT, padx=(0, 6))
+        sp_b.pack(side=tk.LEFT, padx=(0, 5))
         sp_b.bind("<Return>", lambda _e: self._emit_brush_size())
         sp_b.bind("<FocusOut>", lambda _e: self._emit_brush_size())
 
-        tk.Label(self, text="Vorlage:", bg=PALETTE["bg_card"], fg=PALETTE["fg_secondary"], font=("Segoe UI", 8)).pack(
+        tk.Label(self, text="Weich:", bg=PALETTE["bg_card"], fg=PALETTE["fg_secondary"], font=("Segoe UI", 8)).pack(
+            side=tk.LEFT, padx=(0, 2)
+        )
+        ttk.Spinbox(self, from_=0, to=60, increment=2, textvariable=self.var_sel_feather, width=3).pack(
             side=tk.LEFT, padx=(0, 3)
         )
+        if on_selection_keep:
+            ttk.Button(self, text="🎭 Nur Ausw.", style="Mini.TButton", command=on_selection_keep).pack(
+                side=tk.LEFT, padx=(0, 2)
+            )
+        if on_selection_hide:
+            ttk.Button(self, text="✂ Ausbl.", style="Mini.TButton", command=on_selection_hide).pack(
+                side=tk.LEFT, padx=(0, 2)
+            )
+        if on_selection_clear:
+            ttk.Button(self, text="✕", width=2, style="Mini.TButton", command=on_selection_clear).pack(
+                side=tk.LEFT, padx=(0, 6)
+            )
+
         tpl_labels = [f"{k} | {v}" for k, v in STUDIO_TEMPLATES.items()]
         self.var_tpl_display = tk.StringVar(value=tpl_labels[0])
         ttk.Combobox(
-            self, textvariable=self.var_tpl_display, values=tpl_labels, state="readonly", width=18
-        ).pack(side=tk.LEFT, padx=(0, 3))
-        ttk.Button(self, text="Starten", style="Coral.TButton", command=self._emit_template).pack(
-            side=tk.LEFT, padx=(0, 6)
+            self, textvariable=self.var_tpl_display, values=tpl_labels, state="readonly", width=15
+        ).pack(side=tk.LEFT, padx=(0, 2))
+        ttk.Button(self, text="Start", style="Coral.TButton", command=self._emit_template).pack(
+            side=tk.LEFT, padx=(0, 5)
         )
 
-        tk.Label(self, text="Raster:", bg=PALETTE["bg_card"], fg=PALETTE["fg_secondary"], font=("Segoe UI", 8)).pack(
-            side=tk.LEFT, padx=(0, 3)
-        )
         lay_labels = [f"{k} | {v}" for k, v in COLLAGE_LAYOUTS.items()]
         self.var_layout_display = tk.StringVar(value=lay_labels[0])
         ttk.Combobox(
-            self, textvariable=self.var_layout_display, values=lay_labels, state="readonly", width=14
-        ).pack(side=tk.LEFT, padx=(0, 3))
-        ttk.Button(self, text="OK", width=3, command=self._emit_layout).pack(side=tk.LEFT, padx=(0, 6))
+            self, textvariable=self.var_layout_display, values=lay_labels, state="readonly", width=11
+        ).pack(side=tk.LEFT, padx=(0, 2))
+        ttk.Button(self, text="OK", width=3, command=self._emit_layout).pack(side=tk.LEFT, padx=(0, 5))
 
         cmb_z = ttk.Combobox(
             self,
             textvariable=self.var_zoom,
             values=["Einpassen", "50%", "75%", "100%", "150%"],
             state="readonly",
-            width=9,
+            width=8,
         )
-        cmb_z.pack(side=tk.LEFT, padx=(0, 6))
+        cmb_z.pack(side=tk.LEFT, padx=(0, 4))
         cmb_z.bind("<<ComboboxSelected>>", lambda _e: self.on_zoom_change(self.var_zoom.get()))
 
         ttk.Checkbutton(
-            self, text="Hilfslinien", variable=self.var_grid, command=lambda: self.on_grid_toggle(self.var_grid.get())
-        ).pack(side=tk.LEFT, padx=(0, 6))
+            self, text="Raster", variable=self.var_grid, command=lambda: self.on_grid_toggle(self.var_grid.get())
+        ).pack(side=tk.LEFT, padx=(0, 4))
 
         ttk.Button(self, text="⚙", style="Gear.TButton", width=3, command=on_open_settings).pack(
-            side=tk.RIGHT, padx=(4, 0)
+            side=tk.RIGHT, padx=(3, 0)
         )
-        ttk.Button(self, text="⛶ F11", width=6, command=on_toggle_fullscreen).pack(side=tk.RIGHT, padx=(4, 0))
+        ttk.Button(self, text="⛶", width=3, command=on_toggle_fullscreen).pack(side=tk.RIGHT, padx=(3, 0))
         ttk.Button(self, text="↷", width=3, command=on_redo).pack(side=tk.RIGHT, padx=(2, 0))
         ttk.Button(self, text="↶", width=3, command=on_undo).pack(side=tk.RIGHT)
 
     def set_tool_badge(self, label: str) -> None:
         self.var_tool_badge.set(label)
+
+    def set_brush_size(self, px: int) -> None:
+        self.var_brush_px.set(max(4, min(220, int(px))))
+
+    def selection_feather_px(self) -> int:
+        try:
+            return max(0, min(60, int(self.var_sel_feather.get())))
+        except (tk.TclError, ValueError):
+            return 0
+
+    def _emit_brush_size(self) -> None:
+        if self.on_brush_size_change:
+            try:
+                self.on_brush_size_change(max(4, min(220, int(self.var_brush_px.get()))))
+            except (tk.TclError, ValueError):
+                pass
 
     def current_layout_key(self) -> str:
         return self.var_layout_display.get().split("|", 1)[0].strip()
@@ -156,13 +183,3 @@ class PSOptionsBar(tk.Frame):
 
     def _emit_layout(self) -> None:
         self.on_apply_layout(self.current_layout_key())
-
-    def set_brush_size(self, px: int) -> None:
-        self.var_brush_px.set(max(4, min(220, int(px))))
-
-    def _emit_brush_size(self) -> None:
-        if self.on_brush_size_change:
-            try:
-                self.on_brush_size_change(max(4, min(220, int(self.var_brush_px.get()))))
-            except (tk.TclError, ValueError):
-                pass

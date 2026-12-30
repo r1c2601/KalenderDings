@@ -59,6 +59,10 @@ class PSRightDock(ttk.Frame):
         on_remove_mask: Callable[[], None],
         on_add_paint_layer: Callable[[], None],
         on_brush_size_changed: Callable[[int], None] | None = None,
+        on_pick_stroke_color: Callable[[], None] | None = None,
+        on_pick_glow_color: Callable[[], None] | None = None,
+        on_pick_grad1_color: Callable[[], None] | None = None,
+        on_pick_grad2_color: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(parent, width=340)
         self.pack_propagate(False)
@@ -94,6 +98,10 @@ class PSRightDock(ttk.Frame):
         self.var_fill_alpha = tk.IntVar(value=25)
         self.var_shadow = tk.BooleanVar(value=True)
         self.var_shadow_alpha = tk.IntVar(value=45)
+        self.var_stroke_px = tk.IntVar(value=0)
+        self.var_glow_px = tk.IntVar(value=0)
+        self.var_grad_overlay = tk.BooleanVar(value=False)
+        self.var_grad_alpha = tk.IntVar(value=45)
 
         self.var_brightness = tk.IntVar(value=100)
         self.var_contrast = tk.IntVar(value=100)
@@ -219,10 +227,36 @@ class PSRightDock(ttk.Frame):
         ttk.Scale(sh_fr, from_=10, to=90, variable=self.var_shadow_alpha, command=lambda _v: self._emit_prop()).pack(side=tk.LEFT, fill=tk.X, expand=True)
 
         col_fr = ttk.Frame(t_fx, style="Card.TFrame")
-        col_fr.grid(row=5, column=0, columnspan=2, sticky=tk.EW, pady=(4, 0))
+        col_fr.grid(row=5, column=0, columnspan=2, sticky=tk.EW, pady=(3, 2))
         ttk.Button(col_fr, text="Rahmen", style="Mini.TButton", command=on_pick_layer_color).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
         ttk.Button(col_fr, text="Füllung", style="Mini.TButton", command=on_pick_fill_color).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=2)
         ttk.Button(col_fr, text="🧪", width=3, style="Mini.TButton", command=on_pipette_layer_color).pack(side=tk.RIGHT)
+
+        st_fr = ttk.Frame(t_fx, style="Card.TFrame")
+        st_fr.grid(row=6, column=0, columnspan=2, sticky=tk.EW, pady=(3, 2))
+        ttk.Label(st_fr, text="Kontur:", style="Muted.TLabel").pack(side=tk.LEFT)
+        sp_st = ttk.Spinbox(st_fr, from_=0, to=25, textvariable=self.var_stroke_px, width=3, command=self._emit_prop)
+        sp_st.pack(side=tk.LEFT, padx=(2, 2))
+        sp_st.bind("<Return>", lambda _e: self._emit_prop())
+        if on_pick_stroke_color:
+            ttk.Button(st_fr, text="🎨", width=3, style="Mini.TButton", command=on_pick_stroke_color).pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Label(st_fr, text="Schein:", style="Muted.TLabel").pack(side=tk.LEFT)
+        sp_gl = ttk.Spinbox(st_fr, from_=0, to=30, textvariable=self.var_glow_px, width=3, command=self._emit_prop)
+        sp_gl.pack(side=tk.LEFT, padx=(2, 2))
+        sp_gl.bind("<Return>", lambda _e: self._emit_prop())
+        if on_pick_glow_color:
+            ttk.Button(st_fr, text="✨", width=3, style="Mini.TButton", command=on_pick_glow_color).pack(side=tk.LEFT)
+
+        gr_fr = ttk.Frame(t_fx, style="Card.TFrame")
+        gr_fr.grid(row=7, column=0, columnspan=2, sticky=tk.EW, pady=(2, 0))
+        ttk.Checkbutton(gr_fr, text="Verlauf", variable=self.var_grad_overlay, command=self._emit_prop).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Scale(gr_fr, from_=10, to=100, variable=self.var_grad_alpha, command=lambda _v: self._emit_prop()).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4)
+        )
+        if on_pick_grad1_color:
+            ttk.Button(gr_fr, text="F1", width=3, style="Mini.TButton", command=on_pick_grad1_color).pack(side=tk.LEFT, padx=(0, 2))
+        if on_pick_grad2_color:
+            ttk.Button(gr_fr, text="F2", width=3, style="Mini.TButton", command=on_pick_grad2_color).pack(side=tk.LEFT)
         t_fx.columnconfigure(1, weight=1)
 
         t_col = ttk.Frame(nb, padding=8, style="Card.TFrame")
@@ -393,6 +427,7 @@ class PSRightDock(ttk.Frame):
             else:
                 icon = "🖼"
             self.lst_layers.insert(tk.END, f" {eye}{lck} [{icon}{msk}] {lay.name}")
+        self.lst_layers.selection_clear(0, tk.END)
         if selected_idx is not None and 0 <= selected_idx < len(layers):
             self.lst_layers.selection_set(len(layers) - 1 - selected_idx)
 
@@ -417,6 +452,10 @@ class PSRightDock(ttk.Frame):
             self.var_fill_alpha.set(int(lay.fill_alpha * 100))
             self.var_shadow.set(lay.shadow)
             self.var_shadow_alpha.set(int(lay.shadow_opacity * 100))
+            self.var_stroke_px.set(int(lay.stroke_px))
+            self.var_glow_px.set(int(lay.glow_px))
+            self.var_grad_overlay.set(bool(lay.gradient_overlay))
+            self.var_grad_alpha.set(int(lay.gradient_opacity * 100))
 
             self.var_brightness.set(int(lay.brightness * 100))
             self.var_contrast.set(int(lay.contrast * 100))
@@ -458,6 +497,10 @@ class PSRightDock(ttk.Frame):
         lay.fill_alpha = max(0.0, min(1.0, self.var_fill_alpha.get() / 100.0))
         lay.shadow = bool(self.var_shadow.get())
         lay.shadow_opacity = max(0.1, min(0.95, self.var_shadow_alpha.get() / 100.0))
+        lay.stroke_px = max(0, min(40, int(self.var_stroke_px.get())))
+        lay.glow_px = max(0, min(50, int(self.var_glow_px.get())))
+        lay.gradient_overlay = bool(self.var_grad_overlay.get())
+        lay.gradient_opacity = max(0.05, min(1.0, self.var_grad_alpha.get() / 100.0))
 
         lay.brightness = max(0.2, min(2.0, self.var_brightness.get() / 100.0))
         lay.contrast = max(0.2, min(2.0, self.var_contrast.get() / 100.0))

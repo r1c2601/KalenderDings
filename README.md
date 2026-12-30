@@ -1,6 +1,14 @@
-# KalenderDings v1.0.1
+# KalenderDings v1.1.0
 
 Desktop-Kalendergenerator für **A4 bis A0** im ultrachicken Darkmode – mit eigenem **Flieger-Tauben-Logo (`kalenderdings.ico` + `kalenderpiep.png`)**, 3-Sekunden-Splashscreen, voll maximier- & ablegbarem **Photoshop-Studio**, Transparenz-/Frame-Effekten, Studio-Vorlagen und 14-Seiten-PDF.
+
+## Neu in v1.1.0 (KI-Updates, KI-BG als Ebene & Photoshop2go Paket B Teil 1)
+- **Aktualisierte KI-Anbieter & sichere Header-Auth:** Pollinations.ai bleibt kostenloser Standard; Google Gemini / Imagen nutzt jetzt standardmäßig `imagen-4.0-fast-generate-001` (inkl. automatischer Migration alter Einstellungen), unterstützt zusätzlich native `gemini-*`-Bildmodelle über `:generateContent` und sendet den API-Key sicher im HTTP-Header (`x-goog-api-key`) statt in der URL.
+- **KI-Hintergrund als echte, bearbeitbare Ebene:** Über **✦ KI-BG** erzeugte Bilder werden direkt als unterste Bild-Ebene (`KI-Hintergrund`) angelegt – voll verschiebbar, skalierbar, maskierbar, mit Farbfiltern und Deckkraft.
+- **Klick ins Leere hebt Markierung auf:** Ein Klick auf die dunkle Fläche neben dem Blatt oder auf leere Transparenz (sowie `Esc`) blendet sofort alle Auswahlrahmen und Anfasser aus.
+- **Auswahlwerkzeuge (`M` Rechteck, `U` Ellipse, `L` Lasso) + weiche Kante:** Bereiche aufziehen und zerstörungsfrei per `Entf` ausblenden oder über **🎭 Nur Ausw.** freistellen.
+- **Kopierstempel (`S`):** `Alt`+Klick setzt die Quelle, Ziehen stempelt Pixel weich auf eine zerstörungsfreie Arbeitskopie.
+- **Ebenenstile (`Effekte`-Tab):** Kontur (Stroke), Äußerer Schein (Outer Glow) und Verlaufsüberlagerung für Texte, Formen und freigestellte Motive – komplett in `.kdsd` speicherbar.
 
 ## Hotfix v1.0.1 (Praxis-Fixes aus deinem Test)
 - **Kein Abschneiden mehr bei Text & neuen Fotos:** Exakter `textbbox`-Offset verhindert abgeschnittene Unterlängen/Zahlen; neue Fotos über `+Foto` werden im Original-Seitenverhältnis (`height_rel=None`) ohne Zwangs-Crop eingefügt.

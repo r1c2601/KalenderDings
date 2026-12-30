@@ -595,3 +595,75 @@ def test_v101_text_not_clipped_alpha_hit_through_frame_and_round_eraser(tmp_path
     with Image.open(mask_p) as m_im:
         assert m_im.getpixel((int(0.1 * 1024), 512)) == 0
         assert m_im.getpixel((int(0.85 * 1024), 512)) == 255
+
+
+def test_v110_gemini_header_selection_clone_styles_and_ai_bg_layer(tmp_path) -> None:
+    from PIL import Image
+
+    from kalenderdings.core.ai_providers.gemini import DEFAULT_GEMINI_IMAGE_MODEL, GeminiImagenProvider
+    from kalenderdings.core.renderer.brush_engine import apply_clone_stamp_stroke, ensure_white_mask
+    from kalenderdings.core.renderer.layer_engine import Layer, LayerDocument, LayerEngine
+    from kalenderdings.core.renderer.project_store import StudioProjectStore
+    from kalenderdings.core.renderer.selection_engine import SelectionShape, apply_selection_to_mask
+    from kalenderdings.core.settings_store import SettingsStore
+
+    st = SettingsStore(tmp_path / "settings.json")
+    cfg = st.load()
+    assert cfg["default_provider"] == "pollinations"
+    gem = next(p for p in cfg["ai_providers"] if p["id"] == "gemini")
+    assert gem["model"] == DEFAULT_GEMINI_IMAGE_MODEL
+    prov = GeminiImagenProvider(api_key="test-key", model="imagen-3.0-generate-002")
+    assert prov.model == DEFAULT_GEMINI_IMAGE_MODEL
+
+    mask_p = tmp_path / "sel_mask.png"
+    ensure_white_mask(mask_p, size=(512, 512))
+    sel = SelectionShape(kind="ellipse", box=(0.25, 0.25, 0.75, 0.75), feather_px=2)
+    apply_selection_to_mask(mask_p, sel, layer_box_rel=(0.0, 0.0, 1.0, 1.0), mode="keep_inside", doc_width=800)
+    with Image.open(mask_p) as m_im:
+        assert m_im.getpixel((256, 256)) > 240
+        assert m_im.getpixel((10, 10)) == 0
+
+    clone_img = tmp_path / "clone.png"
+    im = Image.new("RGBA", (200, 200), (0, 0, 255, 255))
+    for x in range(100):
+        for y in range(200):
+            im.putpixel((x, y), (255, 0, 0, 255))
+    im.save(clone_img)
+    apply_clone_stamp_stroke(
+        clone_img,
+        points_rel=[(0.75, 0.5)],
+        offset_rel=(-0.5, 0.0),
+        hardness=1.0,
+        opacity=1.0,
+        diam_x_rel=0.2,
+        diam_y_rel=0.2,
+    )
+    with Image.open(clone_img) as out_c:
+        r, _g, b, _a = out_c.getpixel((150, 100))
+        assert r > 200 and b < 50
+
+    doc = LayerDocument(width=600, height=450, bg_transparent=True, bg_texture="transparent")
+    styled_txt = Layer(
+        name="Titel",
+        kind="text",
+        text="STIL 2027",
+        font_size=50,
+        stroke_px=4,
+        stroke_color="#f97316",
+        glow_px=8,
+        glow_color="#14b8a6",
+        gradient_overlay=True,
+        gradient_color1="#ffffff",
+        gradient_color2="#14b8a6",
+        gradient_opacity=0.6,
+    )
+    doc.layers.append(styled_txt)
+    rendered = LayerEngine.render_image(doc, 600, 450, show_checkerboard=False)
+    assert rendered.size == (600, 450)
+    store = StudioProjectStore(tmp_path / "projects")
+    store.save(2027, 1, doc)
+    loaded = store.load(2027, 1)
+    assert loaded is not None
+    assert loaded.layers[0].stroke_px == 4
+    assert loaded.layers[0].glow_px == 8
+    assert loaded.layers[0].gradient_overlay is True

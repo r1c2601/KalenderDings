@@ -78,6 +78,14 @@ class Layer:
     contrast: float = 1.0
     saturation: float = 1.0
     color_filter: str = "none"  # none | bw | sepia
+    stroke_px: int = 0
+    stroke_color: str = "#ffffff"
+    glow_px: int = 0
+    glow_color: str = "#14b8a6"
+    gradient_overlay: bool = False
+    gradient_color1: str = "#14b8a6"
+    gradient_color2: str = "#f97316"
+    gradient_opacity: float = 0.45
     text: str = ""
     text_color: str = "#ffffff"
     font_size: int = 44
@@ -116,6 +124,64 @@ def _hex_to_rgb(color: str) -> tuple[int, int, int]:
 
 def _load_font(size: int, font_family: str = "") -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
     return load_font_by_name(font_family, size)
+
+
+
+def _apply_layer_styles(card: Image.Image, layer: Layer, scale: float) -> Image.Image:
+    """Wendet Photoshop-Ebenenstile an: Verlaufsüberlagerung, Kontur (Stroke) & Äußerer Schein (Outer Glow)."""
+    has_grad = bool(layer.gradient_overlay) and layer.gradient_opacity > 0.01
+    stroke_r = max(0, int(round(layer.stroke_px * scale)))
+    glow_r = max(0, int(round(layer.glow_px * scale)))
+    if not has_grad and stroke_r <= 0 and glow_r <= 0:
+        return card
+
+    cur = card.convert("RGBA")
+
+    if has_grad:
+        w, h = cur.size
+        c1 = _hex_to_rgb(layer.gradient_color1)
+        c2 = _hex_to_rgb(layer.gradient_color2)
+        grad = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        gdraw = ImageDraw.Draw(grad)
+        alpha_val = max(5, min(255, int(round(layer.gradient_opacity * 255))))
+        for y in range(h):
+            t = y / max(1, h - 1)
+            r = int(round(c1[0] * (1.0 - t) + c2[0] * t))
+            g = int(round(c1[1] * (1.0 - t) + c2[1] * t))
+            b = int(round(c1[2] * (1.0 - t) + c2[2] * t))
+            gdraw.line([(0, y), (w - 1, y)], fill=(r, g, b, alpha_val))
+        g_a = ImageChops.multiply(grad.getchannel("A"), cur.getchannel("A"))
+        grad.putalpha(g_a)
+        cur = Image.alpha_composite(cur, grad)
+
+    if stroke_r <= 0 and glow_r <= 0:
+        return cur
+
+    pad = max(stroke_r + 2, int(glow_r * 2.2) + 4)
+    nw, nh = cur.width + 2 * pad, cur.height + 2 * pad
+    base_alpha = Image.new("L", (nw, nh), 0)
+    base_alpha.paste(cur.getchannel("A"), (pad, pad))
+
+    out = Image.new("RGBA", (nw, nh), (0, 0, 0, 0))
+
+    if glow_r > 0:
+        grgb = _hex_to_rgb(layer.glow_color)
+        glow_a = base_alpha.filter(ImageFilter.MaxFilter(size=max(3, (glow_r // 2) * 2 + 1)))
+        glow_a = glow_a.filter(ImageFilter.GaussianBlur(radius=max(1.5, glow_r * 0.85)))
+        glow_layer = Image.new("RGBA", (nw, nh), (*grgb, 255))
+        glow_layer.putalpha(glow_a)
+        out = Image.alpha_composite(out, glow_layer)
+
+    if stroke_r > 0:
+        srgb = _hex_to_rgb(layer.stroke_color)
+        ksize = max(3, min(51, stroke_r * 2 + 1))
+        dilated = base_alpha.filter(ImageFilter.MaxFilter(size=ksize))
+        stroke_layer = Image.new("RGBA", (nw, nh), (*srgb, 255))
+        stroke_layer.putalpha(dilated)
+        out = Image.alpha_composite(out, stroke_layer)
+
+    out.alpha_composite(cur, (pad, pad))
+    return out
 
 
 def _apply_layer_mask(card: Image.Image, mask_path: Path | None) -> Image.Image:
@@ -353,6 +419,7 @@ class LayerEngine:
             if card.size != (tw, th):
                 card = card.resize((tw, th), Image.Resampling.LANCZOS)
             card = _apply_layer_mask(card, layer.mask_path)
+            card = _apply_layer_styles(card, layer, scale)
             if abs(layer.rotation) > 0.1:
                 card = card.rotate(layer.rotation, resample=Image.Resampling.BICUBIC, expand=True)
             dx = int(canvas_w * layer.x_rel - card.width / 2)
@@ -403,6 +470,7 @@ class LayerEngine:
             if layer.feather_px > 0:
                 card = _apply_rounded_and_feather(card, 0, int(layer.feather_px * scale))
             card = _apply_layer_mask(card, layer.mask_path)
+            card = _apply_layer_styles(card, layer, scale)
             if abs(layer.rotation) > 0.1:
                 card = card.rotate(layer.rotation, resample=Image.Resampling.BICUBIC, expand=True)
             dx = int(canvas_w * layer.x_rel - card.width / 2)
@@ -430,6 +498,7 @@ class LayerEngine:
                 cdraw.text((tx + sh_off, ty + sh_off), layer.text, font=font, fill=(0, 0, 0, sa))
             cdraw.text((tx, ty), layer.text, font=font, fill=layer.text_color)
             card = _apply_layer_mask(card, layer.mask_path)
+            card = _apply_layer_styles(card, layer, scale)
             if abs(layer.rotation) > 0.1:
                 card = card.rotate(layer.rotation, resample=Image.Resampling.BICUBIC, expand=True)
             dx = int(canvas_w * layer.x_rel - card.width / 2)
@@ -538,6 +607,7 @@ class LayerEngine:
         if not is_cutout and (rad_px > 0 or feather_px > 0):
             card = _apply_rounded_and_feather(card, rad_px, feather_px)
         card = _apply_layer_mask(card, layer.mask_path)
+        card = _apply_layer_styles(card, layer, scale)
 
         if layer.shadow and not is_cutout and feather_px == 0:
             blur_r = max(2, int(layer.shadow_blur * scale))

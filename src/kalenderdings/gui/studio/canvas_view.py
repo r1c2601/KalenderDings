@@ -7,6 +7,7 @@ from tkinter import ttk
 from PIL import Image, ImageTk
 
 from kalenderdings.core.renderer.layer_engine import Layer, LayerDocument, LayerEngine
+from kalenderdings.core.renderer.selection_engine import SelectionShape
 from kalenderdings.gui.theme import PALETTE
 
 HANDLE_CURSORS: dict[str, str] = {
@@ -19,6 +20,8 @@ HANDLE_CURSORS: dict[str, str] = {
     "e": "size_we",
     "w": "size_we",
 }
+
+SELECTION_TOOLS = {"select_rect", "select_ellipse", "select_lasso"}
 
 
 def compute_resized_layer_geometry(
@@ -96,7 +99,7 @@ class StudioCanvasView(ttk.LabelFrame):
         parent: tk.Misc,
         get_doc: Callable[[], LayerDocument],
         get_selected_idx: Callable[[], int | None],
-        on_select_layer: Callable[[int], None],
+        on_select_layer: Callable[[int | None], None],
         on_before_change: Callable[[], None],
         on_layer_changed: Callable[[], None],
         on_tool_click: Callable[[str, float, float, str | None], None],
@@ -104,10 +107,14 @@ class StudioCanvasView(ttk.LabelFrame):
         on_edit_text_layer: Callable[[int], None] | None = None,
         get_brush_preview: Callable[[], tuple[int, str]] | None = None,
         on_brush_size_delta: Callable[[int], None] | None = None,
+        get_selection: Callable[[], SelectionShape | None] | None = None,
+        on_selection_changed: Callable[[SelectionShape | None], None] | None = None,
+        on_clone_stroke: Callable[[tuple[float, float], list[tuple[float, float]]], None] | None = None,
+        on_clone_source_set: Callable[[tuple[float, float]], None] | None = None,
     ) -> None:
         super().__init__(
             parent,
-            text="Arbeitsfläche (Anfasser = Größe • Ziehen = Schieben • Strg = Fein • Alt = ohne Snap • Pinsel + Rad = Ø)",
+            text="Arbeitsfläche (Klick ins Leere = Abwählen • Strg = Fein • Alt = kein Snap / Stempel-Quelle • Rad = Ø)",
             padding=8,
         )
         self.get_doc = get_doc
@@ -120,6 +127,10 @@ class StudioCanvasView(ttk.LabelFrame):
         self.on_edit_text_layer = on_edit_text_layer
         self.get_brush_preview = get_brush_preview
         self.on_brush_size_delta = on_brush_size_delta
+        self.get_selection = get_selection
+        self.on_selection_changed = on_selection_changed
+        self.on_clone_stroke = on_clone_stroke
+        self.on_clone_source_set = on_clone_source_set
 
         self._preview_pil: Image.Image | None = None
         self._preview_photo: ImageTk.PhotoImage | None = None
@@ -140,6 +151,10 @@ class StudioCanvasView(ttk.LabelFrame):
         self._stroke_points_rel: list[tuple[float, float]] = []
         self._stroke_last_px: tuple[float, float] | None = None
         self._last_hover_px: tuple[int, int] | None = None
+        self._clone_source_rel: tuple[float, float] | None = None
+
+        self._sel_start_rel: tuple[float, float] = (0.0, 0.0)
+        self._sel_lasso_rel: list[tuple[float, float]] = []
 
         self.canvas = tk.Canvas(self, bg="#0b0f15", highlightthickness=0)
         self.canvas.pack(fill=tk.BOTH, expand=True)
@@ -173,9 +188,7 @@ class StudioCanvasView(ttk.LabelFrame):
     def set_tool(self, tool: str) -> None:
         self._active_tool = tool
         self.canvas.delete("brush_cursor")
-        if tool in ("brush", "eraser"):
-            self._safe_set_cursor("crosshair")
-        elif tool != "select":
+        if tool != "select":
             self._safe_set_cursor("crosshair")
         else:
             self._safe_set_cursor("")
@@ -198,6 +211,10 @@ class StudioCanvasView(ttk.LabelFrame):
         rx0, ry0, rw, rh = self._preview_rect
         return (x - rx0) / max(float(rw), 1.0), (y - ry0) / max(float(rh), 1.0)
 
+    def _rel_to_canvas(self, rx: float, ry: float) -> tuple[float, float]:
+        rx0, ry0, rw, rh = self._preview_rect
+        return (rx0 + rx * rw, ry0 + ry * rh)
+
     def layer_box_rel(self, lay: Layer) -> tuple[float, float, float, float]:
         return LayerEngine.get_layer_rect_rel(self.get_doc(), lay, target_width=800, target_height=600)
 
@@ -208,30 +225,41 @@ class StudioCanvasView(ttk.LabelFrame):
         return None
 
     def _hit_test(self, rel_x: float, rel_y: float) -> int | None:
-        """Photoshop-Alpha-Hit-Test: Klickt durch transparente Rahmen-Mitten & PNG-Ecken direkt auf Elemente darunter!"""
         return LayerEngine.hit_test_layers(self.get_doc(), rel_x, rel_y, target_width=800, target_height=600)
 
     def _draw_brush_cursor(self, x: int, y: int) -> None:
         self.canvas.delete("brush_cursor")
-        if self._active_tool not in ("brush", "eraser") or self._preview_pil is None:
+        if self._active_tool not in ("brush", "eraser", "clone") or self._preview_pil is None:
             return
         doc = self.get_doc()
         size_px, col = self.get_brush_preview() if self.get_brush_preview else (24, "#14b8a6")
         disp_w = max(1, self._preview_rect[2])
         r = max(2.0, (size_px * disp_w / max(float(doc.width), 1.0)) / 2.0)
-        outline = "#f87171" if self._active_tool == "eraser" else col
-        self.canvas.create_oval(
-            x - r, y - r, x + r, y + r,
-            outline="#0b0f15", width=3, tags="brush_cursor",
-        )
-        self.canvas.create_oval(
-            x - r, y - r, x + r, y + r,
-            outline=outline, width=1.5, tags="brush_cursor",
-        )
+        outline = "#f87171" if self._active_tool == "eraser" else ("#fbbf24" if self._active_tool == "clone" else col)
+        self.canvas.create_oval(x - r, y - r, x + r, y + r, outline="#0b0f15", width=3, tags="brush_cursor")
+        self.canvas.create_oval(x - r, y - r, x + r, y + r, outline=outline, width=1.5, tags="brush_cursor")
+
+    def _draw_selection_overlay(self, sel: SelectionShape) -> None:
+        if not sel.is_valid():
+            return
+        if sel.kind == "lasso" and len(sel.points) >= 3:
+            coords: list[float] = []
+            for rx, ry in sel.points:
+                cx, cy = self._rel_to_canvas(rx, ry)
+                coords.extend([cx, cy])
+            self.canvas.create_polygon(coords, outline="#0b0f15", fill="", width=3, tags="sel_overlay")
+            self.canvas.create_polygon(coords, outline="#38bdf8", fill="", width=1.5, dash=(5, 4), tags="sel_overlay")
+        else:
+            sx0, sy0, sx1, sy1 = sel.normalized_box()
+            p0 = self._rel_to_canvas(sx0, sy0)
+            p1 = self._rel_to_canvas(sx1, sy1)
+            fn = self.canvas.create_oval if sel.kind == "ellipse" else self.canvas.create_rectangle
+            fn(p0[0], p0[1], p1[0], p1[1], outline="#0b0f15", width=3, tags="sel_overlay")
+            fn(p0[0], p0[1], p1[0], p1[1], outline="#38bdf8", width=1.5, dash=(5, 4), tags="sel_overlay")
 
     def _on_motion(self, event: tk.Event) -> None:
         self._last_hover_px = (event.x, event.y)
-        if self._active_tool in ("brush", "eraser"):
+        if self._active_tool in ("brush", "eraser", "clone"):
             self._draw_brush_cursor(event.x, event.y)
             return
         if self._drag_mode is not None or self._active_tool != "select":
@@ -257,6 +285,32 @@ class StudioCanvasView(ttk.LabelFrame):
         if self._preview_pil is None:
             return
         rel_x, rel_y = self._canvas_to_rel(event.x, event.y)
+
+        if self._active_tool in SELECTION_TOOLS:
+            rx = max(0.0, min(1.0, rel_x))
+            ry = max(0.0, min(1.0, rel_y))
+            self._drag_mode = "select_shape"
+            self._sel_start_rel = (rx, ry)
+            self._sel_lasso_rel = [(rx, ry)]
+            self.canvas.delete("sel_preview")
+            return
+
+        if self._active_tool == "clone":
+            if not (0.0 <= rel_x <= 1.0 and 0.0 <= rel_y <= 1.0):
+                return
+            state = int(getattr(event, "state", 0))
+            alt_held = bool(state & 0x0008 or state & 0x20000)
+            if alt_held or self._clone_source_rel is None:
+                self._clone_source_rel = (rel_x, rel_y)
+                if self.on_clone_source_set:
+                    self.on_clone_source_set(self._clone_source_rel)
+                self.refresh()
+                return
+            self._drag_mode = "clone"
+            self._stroke_points_rel = [(rel_x, rel_y)]
+            self._stroke_last_px = (float(event.x), float(event.y))
+            self._draw_brush_cursor(event.x, event.y)
+            return
 
         if self._active_tool in ("brush", "eraser"):
             if not (0.0 <= rel_x <= 1.0 and 0.0 <= rel_y <= 1.0):
@@ -297,6 +351,7 @@ class StudioCanvasView(ttk.LabelFrame):
                     return
 
         if not (0.0 <= rel_x <= 1.0 and 0.0 <= rel_y <= 1.0):
+            self.on_select_layer(None)
             return
 
         hit = self._hit_test(rel_x, rel_y)
@@ -312,29 +367,43 @@ class StudioCanvasView(ttk.LabelFrame):
             self._drag_start_mouse = (rel_x, rel_y)
             self._safe_set_cursor("fleur")
             self.refresh()
+        else:
+            self.on_select_layer(None)
 
     def _on_drag(self, event: tk.Event) -> None:
         if self._drag_mode is None:
             return
         rel_x, rel_y = self._canvas_to_rel(event.x, event.y)
 
-        if self._drag_mode == "stroke":
+        if self._drag_mode == "select_shape":
+            rx = max(0.0, min(1.0, rel_x))
+            ry = max(0.0, min(1.0, rel_y))
+            self.canvas.delete("sel_preview")
+            if self._active_tool == "select_lasso":
+                self._sel_lasso_rel.append((rx, ry))
+                if len(self._sel_lasso_rel) >= 2:
+                    pts: list[float] = []
+                    for px_r, py_r in self._sel_lasso_rel:
+                        cx, cy = self._rel_to_canvas(px_r, py_r)
+                        pts.extend([cx, cy])
+                    self.canvas.create_line(pts, fill="#38bdf8", width=1.5, dash=(4, 3), tags="sel_preview")
+            else:
+                p0 = self._rel_to_canvas(*self._sel_start_rel)
+                p1 = self._rel_to_canvas(rx, ry)
+                fn = self.canvas.create_oval if self._active_tool == "select_ellipse" else self.canvas.create_rectangle
+                fn(p0[0], p0[1], p1[0], p1[1], outline="#38bdf8", width=1.5, dash=(5, 4), tags="sel_preview")
+            return
+
+        if self._drag_mode in ("stroke", "clone"):
             self._stroke_points_rel.append((rel_x, rel_y))
             doc = self.get_doc()
             size_px, col = self.get_brush_preview() if self.get_brush_preview else (24, "#14b8a6")
             lw = max(2, int(round(size_px * self._preview_rect[2] / max(float(doc.width), 1.0))))
             if self._stroke_last_px is not None:
-                line_col = "#f87171" if self._active_tool == "eraser" else col
+                line_col = "#fbbf24" if self._drag_mode == "clone" else ("#f87171" if self._active_tool == "eraser" else col)
                 self.canvas.create_line(
-                    self._stroke_last_px[0],
-                    self._stroke_last_px[1],
-                    event.x,
-                    event.y,
-                    fill=line_col,
-                    width=lw,
-                    capstyle=tk.ROUND,
-                    smooth=True,
-                    tags="stroke_preview",
+                    self._stroke_last_px[0], self._stroke_last_px[1], event.x, event.y,
+                    fill=line_col, width=lw, capstyle=tk.ROUND, smooth=True, tags="stroke_preview",
                 )
             self._stroke_last_px = (float(event.x), float(event.y))
             self._draw_brush_cursor(event.x, event.y)
@@ -379,7 +448,33 @@ class StudioCanvasView(ttk.LabelFrame):
             lay.y_rel = ny
             self.on_layer_changed()
 
-    def _on_release(self, _event: tk.Event) -> None:
+    def _on_release(self, event: tk.Event) -> None:
+        if self._drag_mode == "select_shape":
+            self._drag_mode = None
+            self.canvas.delete("sel_preview")
+            rx, ry = self._canvas_to_rel(event.x, event.y)
+            rx = max(0.0, min(1.0, rx))
+            ry = max(0.0, min(1.0, ry))
+            if self._active_tool == "select_lasso":
+                shape = SelectionShape(kind="lasso", points=list(self._sel_lasso_rel))
+            else:
+                kind = "ellipse" if self._active_tool == "select_ellipse" else "rect"
+                shape = SelectionShape(kind=kind, box=(self._sel_start_rel[0], self._sel_start_rel[1], rx, ry))
+            if self.on_selection_changed:
+                self.on_selection_changed(shape if shape.is_valid() else None)
+            self.refresh()
+            return
+
+        if self._drag_mode == "clone":
+            self._drag_mode = None
+            pts = list(self._stroke_points_rel)
+            self._stroke_points_rel.clear()
+            self._stroke_last_px = None
+            self.canvas.delete("stroke_preview")
+            if pts and self._clone_source_rel and self.on_clone_stroke:
+                self.on_clone_stroke(self._clone_source_rel, pts)
+            return
+
         if self._drag_mode == "stroke":
             self._drag_mode = None
             pts = list(self._stroke_points_rel)
@@ -399,8 +494,7 @@ class StudioCanvasView(ttk.LabelFrame):
         delta = delta_override if delta_override is not None else getattr(event, "delta", 0)
         step = 1 if delta > 0 else -1
 
-        # Im Pinsel-/Radierer-Modus ändert das Mausrad direkt die Pinselgröße!
-        if self._active_tool in ("brush", "eraser") and self.on_brush_size_delta:
+        if self._active_tool in ("brush", "eraser", "clone") and self.on_brush_size_delta:
             self.on_brush_size_delta(step * 4)
             if self._last_hover_px is not None:
                 self._draw_brush_cursor(*self._last_hover_px)
@@ -498,7 +592,19 @@ class StudioCanvasView(ttk.LabelFrame):
                         self.canvas.create_rectangle(
                             hx - hs, hy - hs, hx + hs, hy + hs, fill=outline_col, outline="#061316", width=1
                         )
-            if self._active_tool in ("brush", "eraser") and self._last_hover_px is not None:
+
+            if self.get_selection:
+                active_sel = self.get_selection()
+                if active_sel is not None:
+                    self._draw_selection_overlay(active_sel)
+
+            if self._active_tool == "clone" and self._clone_source_rel is not None:
+                sx, sy = self._rel_to_canvas(*self._clone_source_rel)
+                self.canvas.create_oval(sx - 6, sy - 6, sx + 6, sy + 6, outline="#fbbf24", width=2)
+                self.canvas.create_line(sx - 9, sy, sx + 9, sy, fill="#fbbf24", width=1.5)
+                self.canvas.create_line(sx, sy - 9, sx, sy + 9, fill="#fbbf24", width=1.5)
+
+            if self._active_tool in ("brush", "eraser", "clone") and self._last_hover_px is not None:
                 self._draw_brush_cursor(*self._last_hover_px)
         except Exception as exc:
             self.canvas.create_text(cw / 2, ch / 2, text=str(exc), fill="#f87171")

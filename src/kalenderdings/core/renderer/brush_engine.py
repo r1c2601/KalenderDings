@@ -185,3 +185,51 @@ def apply_stroke_to_paint_layer(
 
     canvas.save(paint_path, format="PNG")
     return paint_path
+
+
+def apply_clone_stamp_stroke(
+    image_path: Path,
+    points_rel: list[tuple[float, float]],
+    offset_rel: tuple[float, float],
+    hardness: float = 0.45,
+    opacity: float = 0.90,
+    diam_x_rel: float = 0.06,
+    diam_y_rel: float = 0.06,
+) -> Path:
+    """Kopierstempel: Überträgt Pixel von (p + offset_rel) weich auf p innerhalb derselben Bild-Ebene."""
+    if not image_path.exists() or not points_rel:
+        return image_path
+    with Image.open(image_path) as src_im:
+        orig = src_im.convert("RGBA")
+    out = orig.copy()
+    w, h = out.size
+
+    dx = max(4, int(round(diam_x_rel * w)))
+    dy = max(4, int(round(diam_y_rel * h)))
+    tip = _make_brush_tip_ellipse(dx, dy, hardness=hardness, opacity=opacity)
+    tw, th = tip.size
+
+    off_px_x = offset_rel[0] * w
+    off_px_y = offset_rel[1] * h
+    pts_px = [(rx * w, ry * h) for rx, ry in points_rel]
+    stamps = _interpolate_points(pts_px, spacing_px=max(2.0, min(dx, dy) * 0.22))
+
+    for cx, cy in stamps:
+        dst_x0 = int(round(cx - tw / 2))
+        dst_y0 = int(round(cy - th / 2))
+        src_x0 = int(round(cx + off_px_x - tw / 2))
+        src_y0 = int(round(cy + off_px_y - th / 2))
+
+        clip_l = max(0, -dst_x0, -src_x0)
+        clip_t = max(0, -dst_y0, -src_y0)
+        clip_r = min(tw, w - dst_x0, w - src_x0)
+        clip_b = min(th, h - dst_y0, h - src_y0)
+        if clip_r <= clip_l or clip_b <= clip_t:
+            continue
+
+        patch = orig.crop((src_x0 + clip_l, src_y0 + clip_t, src_x0 + clip_r, src_y0 + clip_b))
+        mask_crop = tip.crop((clip_l, clip_t, clip_r, clip_b))
+        out.paste(patch, (dst_x0 + clip_l, dst_y0 + clip_t), mask_crop)
+
+    out.save(image_path, format="PNG")
+    return image_path

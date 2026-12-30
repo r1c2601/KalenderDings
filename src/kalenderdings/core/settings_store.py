@@ -28,7 +28,7 @@ DEFAULT_AI_PROVIDERS: list[dict[str, Any]] = [
         "builtin": True,
         "api_key": "",
         "base_url": "https://generativelanguage.googleapis.com/v1beta",
-        "model": "imagen-3.0-generate-002",
+        "model": "imagen-4.0-fast-generate-001",
         "help_url": "https://aistudio.google.com/apikey",
         "badge": "Google AI",
     },
@@ -156,6 +156,11 @@ class SettingsStore:
                 if default_p["id"] not in existing_ids:
                     combined.append(copy.deepcopy(default_p))
             merged["ai_providers"] = combined
+
+        for item in merged["ai_providers"]:
+            if isinstance(item, dict) and item.get("id") == "gemini":
+                if str(item.get("model", "")).strip() == "imagen-3.0-generate-002":
+                    item["model"] = "imagen-4.0-fast-generate-001"
 
         return merged
 
